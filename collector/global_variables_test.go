@@ -95,5 +95,8 @@ func TestParseWsrepProviderOptions(t *testing.T) {
 		convey.So(parseWsrepProviderOptions(testM), convey.ShouldEqual, 128*1024*1024)
 		convey.So(parseWsrepProviderOptions(testG), convey.ShouldEqual, int64(2*1024*1024*1024))
 		convey.So(parseWsrepProviderOptions(testB), convey.ShouldEqual, 131072)
+		convey.So(parseWsrepProviderOptions("gcache.size = 512K;"), convey.ShouldEqual, 512*1024)
+		convey.So(parseWsrepProviderOptions("gcache.size = 1T;"), convey.ShouldEqual, int64(1024*1024*1024*1024))
+		convey.So(parseWsrepProviderOptions("gcache.size = 2g;"), convey.ShouldEqual, int64(2*1024*1024*1024))
 	})
 }

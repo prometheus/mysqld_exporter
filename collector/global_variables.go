@@ -36,7 +36,7 @@ const (
 
 var (
 	promNameRe         = regexp.MustCompile("([^a-zA-Z0-9_])")
-	wsrespGcacheSizeRe = regexp.MustCompile(`gcache.size = (\d+)([MG]?);`)
+	wsrespGcacheSizeRe = regexp.MustCompile(`gcache\.size = (\d+)([KkMmGgTt]?);`)
 
 	// Map known global variables to help strings. Unknown will be mapped to generic gauges.
 	globalVariablesHelp = map[string]string{
@@ -237,11 +237,16 @@ func parseWsrepProviderOptions(opts string) float64 {
 
 	var val float64
 	val, _ = strconv.ParseFloat(data[1], 64)
-	switch data[2] {
+	// Galera accepts the K, M, G and T suffixes, in either case.
+	switch strings.ToUpper(data[2]) {
+	case "K":
+		val = val * 1024
 	case "M":
 		val = val * 1024 * 1024
 	case "G":
 		val = val * 1024 * 1024 * 1024
+	case "T":
+		val = val * 1024 * 1024 * 1024 * 1024
 	}
 
 	return val

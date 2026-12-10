@@ -268,6 +268,28 @@ func init() {
 	prometheus.MustRegister(versioncollector.NewCollector("mysqld_exporter"))
 }
 
+// serveExporterMetrics serves the exporter's own metrics without running the
+// database collectors. It is used when there is no default [client] section to
+// scrape.
+func serveExporterMetrics(w http.ResponseWriter, r *http.Request) {
+	promhttp.HandlerFor(prometheus.DefaultGatherer, promhttp.HandlerOpts{}).ServeHTTP(w, r)
+}
+
+// serveExporterMetricsTargetDown serves the exporter's own metrics together
+// with mysql_up 0 when the default [client] section exists but cannot produce
+// a scrapeable DSN. The target is not dialed; reporting the failure keeps
+// Prometheus' `mysql_up != 1` alert firing instead of leaving it with no series
+// to match.
+func serveExporterMetricsTargetDown(w http.ResponseWriter, r *http.Request) {
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(collector.NewTargetDownCollector())
+	gatherers := prometheus.Gatherers{
+		prometheus.DefaultGatherer,
+		registry,
+	}
+	promhttp.HandlerFor(gatherers, promhttp.HandlerOpts{}).ServeHTTP(w, r)
+}
+
 func newHandler(baseConfig config.Config, timeoutOffsetSeconds float64, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		const authModule string = "client"
@@ -282,14 +304,35 @@ func newHandler(baseConfig config.Config, timeoutOffsetSeconds float64, logger *
 		authConfig := c.GetConfig()
 		cfgsection, ok := authConfig.Sections[authModule]
 		if !ok {
-			logger.Error(fmt.Sprintf("Failed to parse section [%s] from config file", authModule), "err", err)
+			// A [client] section exists in the config file but was dropped
+			// during validation, so the configured default target is
+			// unmonitorable. Report it as down instead of treating it as an
+			// intentionally absent default.
+			if authConfig.DefaultSectionRejected {
+				logger.Error("Default [client] section was rejected during config reload, "+
+					"reporting the target as down", "section", authModule)
+				serveExporterMetricsTargetDown(w, r)
+				return
+			}
+			// There is no default target to scrape. Keep serving the exporter's
+			// own metrics (build info, config reload gauges) while skipping the
+			// database collection, so self-monitoring survives a multi-target
+			// config that only defines named sections.
+			logger.Error(fmt.Sprintf("Could not find section [%s] from config file, "+
+				"serving exporter metrics without database collectors", authModule))
+			serveExporterMetrics(w, r)
+			return
 		}
 		provider, err := authConfig.AuthProvider(authModule)
 		if err != nil {
 			logger.Error("Failed to select authentication", "section", authModule, "err", err)
+			serveExporterMetricsTargetDown(w, r)
+			return
 		}
 		if dsn, err = cfgsection.FormDSN(target, authModule); err != nil {
 			logger.Error(fmt.Sprintf("Failed to form dsn from section [%s]", authModule), "err", err)
+			serveExporterMetricsTargetDown(w, r)
+			return
 		}
 
 		collect := q["collect[]"]

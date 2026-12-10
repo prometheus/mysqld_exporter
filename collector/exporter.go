@@ -66,6 +66,26 @@ var (
 // Verify if Exporter implements prometheus.Collector
 var _ prometheus.Collector = (*Exporter)(nil)
 
+// targetDownCollector reports mysql_up as 0 without connecting to a database.
+type targetDownCollector struct{}
+
+// NewTargetDownCollector returns a collector that reports mysql_up 0 without
+// dialing the target. It lets the exporter expose target health when a
+// configured DSN cannot be formed.
+func NewTargetDownCollector() prometheus.Collector {
+	return targetDownCollector{}
+}
+
+// Describe implements prometheus.Collector.
+func (targetDownCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- mysqlUp
+}
+
+// Collect implements prometheus.Collector.
+func (targetDownCollector) Collect(ch chan<- prometheus.Metric) {
+	ch <- prometheus.MustNewConstMetric(mysqlUp, prometheus.GaugeValue, 0)
+}
+
 // Exporter collects MySQL metrics. It implements prometheus.Collector.
 type Exporter struct {
 	ctx      context.Context

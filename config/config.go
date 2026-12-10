@@ -288,6 +288,14 @@ func (c Config) Validate() error {
 type AuthConfig struct {
 	Sections  map[string]MySqlConfig
 	Providers map[string]auth.Provider
+
+	// DefaultSectionRejected reports that the config file defined a [client]
+	// section but it was dropped while validating the file (for example an
+	// unsupported auth type). Sections then has no "client" entry, which is
+	// indistinguishable from a file that never defined the section. Consumers
+	// use this to report the default target as down instead of treating it as
+	// intentionally unconfigured.
+	DefaultSectionRejected bool
 }
 
 // AuthProvider returns the provider retained for a section in this config
@@ -386,6 +394,16 @@ func (ch *AuthConfigHandler) ReloadConfig(filename string, mysqldAddress string,
 		return fmt.Errorf("failed to load config from %s: %w", filename, err)
 	}
 
+	// The built-in default source above always contributes a [client] section,
+	// so load the file on its own to tell a section defined by the user from
+	// one that is simply absent.
+	fileCfg, err := ini.LoadSources(opts, filename)
+	if err != nil {
+		return fmt.Errorf("failed to load config from %s: %w", filename, err)
+	}
+	_, fileClientErr := fileCfg.GetSection("client")
+	defaultSectionConfigured := fileClientErr == nil
+
 	if clientSection := cfg.Section("client"); clientSection != nil {
 		// Check if mysqldAddress is a unix socket
 		if prefix := "unix://"; strings.HasPrefix(mysqldAddress, prefix) {
@@ -422,6 +440,12 @@ func (ch *AuthConfigHandler) ReloadConfig(filename string, mysqldAddress string,
 		Sections:  make(map[string]MySqlConfig),
 		Providers: make(map[string]auth.Provider),
 	}
+	defaultSectionRejected := false
+	rejectDefaultSection := func(sectionName string) {
+		if sectionName == "client" {
+			defaultSectionRejected = true
+		}
+	}
 	for _, sec := range cfg.Sections() {
 		sectionName := sec.Name()
 
@@ -436,25 +460,30 @@ func (ch *AuthConfigHandler) ReloadConfig(filename string, mysqldAddress string,
 		err = sec.StrictMapTo(mysqlcfg)
 		if err != nil {
 			logger.Error("failed to parse config", "section", sectionName, "err", err)
+			rejectDefaultSection(sectionName)
 			continue
 		}
 		if err := mysqlcfg.validateConfig(); err != nil {
 			logger.Error("failed to validate config", "section", sectionName, "err", err)
+			rejectDefaultSection(sectionName)
 			continue
 		}
 		provider, err := mysqlcfg.AuthProvider()
 		if err != nil {
 			logger.Error("failed to select authentication", "section", sectionName, "err", err)
+			rejectDefaultSection(sectionName)
 			continue
 		}
 		if provider != nil {
 			dsn, err := mysqlcfg.FormDSN("", sectionName)
 			if err != nil {
 				logger.Error("failed to form authentication DSN", "section", sectionName, "err", err)
+				rejectDefaultSection(sectionName)
 				continue
 			}
 			if _, err := auth.OpenConnector(dsn, provider); err != nil {
 				logger.Error("failed to validate authentication", "section", sectionName, "err", err)
+				rejectDefaultSection(sectionName)
 				continue
 			}
 		}
@@ -465,6 +494,7 @@ func (ch *AuthConfigHandler) ReloadConfig(filename string, mysqldAddress string,
 	if len(config.Sections) == 0 {
 		return fmt.Errorf("no configuration found")
 	}
+	config.DefaultSectionRejected = defaultSectionConfigured && defaultSectionRejected
 	ch.Lock()
 	ch.Config = config
 	ch.Unlock()

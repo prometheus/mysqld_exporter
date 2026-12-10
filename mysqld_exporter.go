@@ -304,6 +304,16 @@ func newHandler(baseConfig config.Config, timeoutOffsetSeconds float64, logger *
 		authConfig := c.GetConfig()
 		cfgsection, ok := authConfig.Sections[authModule]
 		if !ok {
+			// A [client] section exists in the config file but was dropped
+			// during validation, so the configured default target is
+			// unmonitorable. Report it as down instead of treating it as an
+			// intentionally absent default.
+			if authConfig.DefaultSectionRejected {
+				logger.Error("Default [client] section was rejected during config reload, "+
+					"reporting the target as down", "section", authModule)
+				serveExporterMetricsTargetDown(w, r)
+				return
+			}
 			// There is no default target to scrape. Keep serving the exporter's
 			// own metrics (build info, config reload gauges) while skipping the
 			// database collection, so self-monitoring survives a multi-target

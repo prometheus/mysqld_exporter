@@ -33,6 +33,7 @@ import (
 
 	"github.com/alecthomas/kingpin/v2"
 	"github.com/google/go-cmp/cmp"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/common/promslog"
 	"github.com/prometheus/mysqld_exporter/collector"
 	"github.com/prometheus/mysqld_exporter/config"
@@ -573,6 +574,108 @@ func TestHandlerUnformableClientDSN(t *testing.T) {
 	}
 	if strings.Contains(body, "exporter_collector_success") {
 		t.Fatalf("database collectors must not run for an unformable target, got %q", body)
+	}
+}
+
+func TestHandlerRejectedDefaultClientSection(t *testing.T) {
+	// The file defines a [client] section that fails validation (here an
+	// unsupported auth type) next to a valid named section. ReloadConfig keeps
+	// the named section and succeeds, but the rejected default must still
+	// report mysql_up 0 instead of the self-only response reserved for a
+	// config that never defines [client].
+	path := filepath.Join(t.TempDir(), "my.cnf")
+	cnf := "[client]\nuser = exporter\nauth = unsupported\n\n[named]\nuser = exporter\nhost = 127.0.0.1\nport = 3306\n"
+	if err := os.WriteFile(path, []byte(cnf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	handler, err := config.NewAuthConfigHandler(prometheus.NewRegistry())
+	if err != nil {
+		t.Fatalf("unexpected handler error: %v", err)
+	}
+	if err := handler.ReloadConfig(path, "127.0.0.1:3306", "", false, promslog.NewNopLogger()); err != nil {
+		t.Fatalf("unexpected reload error: %v", err)
+	}
+	if !handler.GetConfig().DefaultSectionRejected {
+		t.Fatal("expected the rejected default [client] section to be recorded")
+	}
+	if _, ok := handler.GetConfig().Sections["client"]; ok {
+		t.Fatal("rejected default [client] section must not be published")
+	}
+
+	oldConfig := c
+	c = handler
+	t.Cleanup(func() { c = oldConfig })
+
+	logger := promslog.NewNopLogger()
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	rec := httptest.NewRecorder()
+	newHandler(config.NewConfigWithDefaults(), 0, logger)(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d: %s", http.StatusOK, rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "mysqld_exporter_build_info") {
+		t.Fatalf("expected default registry metrics, got %q", body)
+	}
+	if !hasMetricLine(body, "mysql_up", "0") {
+		t.Fatalf("expected mysql_up 0 for the rejected default target, got %q", body)
+	}
+	if strings.Contains(body, "exporter_collector_success") {
+		t.Fatalf("database collectors must not run for a rejected target, got %q", body)
+	}
+
+	// The retained named section must still be usable through /probe.
+	probeReq := httptest.NewRequest(http.MethodGet, "/probe?target=127.0.0.1:1&auth_module=named", nil)
+	probeRec := httptest.NewRecorder()
+	handleProbe(config.NewConfigWithDefaults(), 0, logger)(probeRec, probeReq)
+	if probeRec.Code != http.StatusOK {
+		t.Fatalf("expected probe status %d, got %d: %s", http.StatusOK, probeRec.Code, probeRec.Body.String())
+	}
+	if !strings.Contains(probeRec.Body.String(), "mysql_up") {
+		t.Fatalf("expected probe to report mysql_up, got %q", probeRec.Body.String())
+	}
+}
+
+func TestHandlerAbsentClientSectionAfterReload(t *testing.T) {
+	// A config file that only defines named sections has no default target on
+	// purpose. Reloading it must not record a rejection, so /metrics keeps
+	// serving the exporter's own metrics without mysql_up.
+	path := filepath.Join(t.TempDir(), "my.cnf")
+	cnf := "[named]\nuser = exporter\nhost = 127.0.0.1\nport = 3306\n"
+	if err := os.WriteFile(path, []byte(cnf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	handler, err := config.NewAuthConfigHandler(prometheus.NewRegistry())
+	if err != nil {
+		t.Fatalf("unexpected handler error: %v", err)
+	}
+	if err := handler.ReloadConfig(path, "127.0.0.1:3306", "", false, promslog.NewNopLogger()); err != nil {
+		t.Fatalf("unexpected reload error: %v", err)
+	}
+	if handler.GetConfig().DefaultSectionRejected {
+		t.Fatal("an absent default [client] section must not be reported as rejected")
+	}
+
+	oldConfig := c
+	c = handler
+	t.Cleanup(func() { c = oldConfig })
+
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	rec := httptest.NewRecorder()
+	newHandler(config.NewConfigWithDefaults(), 0, promslog.NewNopLogger())(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d: %s", http.StatusOK, rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "mysqld_exporter_build_info") {
+		t.Fatalf("expected default registry metrics, got %q", body)
+	}
+	if strings.Contains(body, "mysql_up") {
+		t.Fatalf("database collectors must not run without a [client] section, got %q", body)
 	}
 }
 

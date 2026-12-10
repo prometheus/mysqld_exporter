@@ -19,9 +19,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
@@ -31,6 +33,8 @@ import (
 
 	"github.com/alecthomas/kingpin/v2"
 	"github.com/google/go-cmp/cmp"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/common/promslog"
 	"github.com/prometheus/mysqld_exporter/collector"
 	"github.com/prometheus/mysqld_exporter/config"
 )
@@ -492,5 +496,39 @@ func Test_getScrapeTimeoutSeconds(t *testing.T) {
 				t.Fatalf("unexpected timeout, got '%f' but expected '%f'", timeout, tt.wantTimeout)
 			}
 		})
+	}
+}
+
+func TestHandleReload(t *testing.T) {
+	cnf := filepath.Join(t.TempDir(), "my.cnf")
+	if err := os.WriteFile(cnf, []byte("[client]\nuser = foo\npassword = bar\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := config.NewAuthConfigHandler(prometheus.NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := promslog.NewNopLogger()
+	handler := handleReload(func() error {
+		return ch.ReloadConfig(cnf, "localhost:3306", "", false, logger)
+	}, cnf, logger)
+
+	reload := func() (int, string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler(rec, httptest.NewRequest(http.MethodPost, "/-/reload", nil))
+		return rec.Code, strings.TrimSpace(rec.Body.String())
+	}
+
+	if code, body := reload(); code != http.StatusOK || body != "ok" {
+		t.Fatalf("reload with a valid config: got %d %q, want 200 \"ok\"", code, body)
+	}
+
+	// Without the file there is no usable section left, so the reload fails.
+	if err := os.Remove(cnf); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := reload(); code != http.StatusInternalServerError || body != "failed to reload config" {
+		t.Fatalf("reload with the config file removed: got %d %q, want 500 \"failed to reload config\"", code, body)
 	}
 }

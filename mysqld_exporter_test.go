@@ -499,22 +499,41 @@ func Test_getScrapeTimeoutSeconds(t *testing.T) {
 
 func TestHandlerMissingClientSection(t *testing.T) {
 	// A config with only named client sections (for /probe) has no [client]
-	// section. /metrics must report that instead of forming a DSN that falls
-	// back to localhost and reconnecting on every scrape. See #840.
+	// section. /metrics must keep serving the exporter's own metrics while
+	// skipping the database scrape instead of dialling localhost. See #840.
 	oldConfig := c
 	c = &config.AuthConfigHandler{Config: &config.AuthConfig{
-		Sections: map[string]config.MySqlConfig{"client.other": {User: "exporter"}},
+		Sections: map[string]config.MySqlConfig{
+			"client.other": {User: "exporter", Host: "127.0.0.1", Port: 1},
+		},
 	}}
 	t.Cleanup(func() { c = oldConfig })
 
+	logger := promslog.NewNopLogger()
+
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	rec := httptest.NewRecorder()
-	newHandler(config.NewConfigWithDefaults(), 0, promslog.NewNopLogger())(rec, req)
+	newHandler(config.NewConfigWithDefaults(), 0, logger)(rec, req)
 
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected status %d, got %d: %s", http.StatusBadRequest, rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d: %s", http.StatusOK, rec.Code, rec.Body.String())
 	}
-	if body := rec.Body.String(); !strings.Contains(body, "config section [client]") {
-		t.Fatalf("expected missing-client-section message, got %q", body)
+	body := rec.Body.String()
+	if !strings.Contains(body, "mysqld_exporter_build_info") {
+		t.Fatalf("expected default registry metrics, got %q", body)
+	}
+	if strings.Contains(body, "mysql_up") {
+		t.Fatalf("database collectors must not run without a [client] section, got %q", body)
+	}
+
+	// The named-target probe path must still work with the same config.
+	probeReq := httptest.NewRequest(http.MethodGet, "/probe?target=127.0.0.1:1&auth_module=client.other", nil)
+	probeRec := httptest.NewRecorder()
+	handleProbe(config.NewConfigWithDefaults(), 0, logger)(probeRec, probeReq)
+	if probeRec.Code != http.StatusOK {
+		t.Fatalf("expected probe status %d, got %d: %s", http.StatusOK, probeRec.Code, probeRec.Body.String())
+	}
+	if !strings.Contains(probeRec.Body.String(), "mysql_up") {
+		t.Fatalf("expected probe to report mysql_up, got %q", probeRec.Body.String())
 	}
 }

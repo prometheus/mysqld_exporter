@@ -282,18 +282,25 @@ func newHandler(baseConfig config.Config, timeoutOffsetSeconds float64, logger *
 		authConfig := c.GetConfig()
 		cfgsection, ok := authConfig.Sections[authModule]
 		if !ok {
-			logger.Error(fmt.Sprintf("Could not find section [%s] from config file", authModule))
-			http.Error(w, fmt.Sprintf("Could not find config section [%s]", authModule), http.StatusBadRequest)
+			// There is no default target to scrape. Keep serving the exporter's
+			// own metrics (build info, config reload gauges) while skipping the
+			// database collection, so self-monitoring survives a multi-target
+			// config that only defines named sections.
+			logger.Error(fmt.Sprintf("Could not find section [%s] from config file, "+
+				"serving exporter metrics without database collectors", authModule))
+			promhttp.HandlerFor(prometheus.DefaultGatherer, promhttp.HandlerOpts{}).ServeHTTP(w, r)
 			return
 		}
 		provider, err := authConfig.AuthProvider(authModule)
 		if err != nil {
 			logger.Error("Failed to select authentication", "section", authModule, "err", err)
-			http.Error(w, fmt.Sprintf("Error selecting authentication from config section [%s]", authModule), http.StatusInternalServerError)
+			promhttp.HandlerFor(prometheus.DefaultGatherer, promhttp.HandlerOpts{}).ServeHTTP(w, r)
 			return
 		}
 		if dsn, err = cfgsection.FormDSN(target, authModule); err != nil {
 			logger.Error(fmt.Sprintf("Failed to form dsn from section [%s]", authModule), "err", err)
+			promhttp.HandlerFor(prometheus.DefaultGatherer, promhttp.HandlerOpts{}).ServeHTTP(w, r)
+			return
 		}
 
 		collect := q["collect[]"]

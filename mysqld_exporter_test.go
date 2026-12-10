@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
@@ -536,4 +537,51 @@ func TestHandlerMissingClientSection(t *testing.T) {
 	if !strings.Contains(probeRec.Body.String(), "mysql_up") {
 		t.Fatalf("expected probe to report mysql_up, got %q", probeRec.Body.String())
 	}
+}
+
+func TestHandlerUnformableClientDSN(t *testing.T) {
+	// An existing [client] section that cannot form a DSN (here an unreadable
+	// ssl-ca file during certificate rotation) must not look like a healthy
+	// target: mysql_up 0 is reported without dialing, so `mysql_up != 1`
+	// alerts even though the exporter's own metrics are still served.
+	oldConfig := c
+	c = &config.AuthConfigHandler{Config: &config.AuthConfig{
+		Sections: map[string]config.MySqlConfig{
+			"client": {
+				User:  "exporter",
+				Host:  "127.0.0.1",
+				Port:  1,
+				SslCa: filepath.Join(t.TempDir(), "missing-ca.pem"),
+			},
+		},
+	}}
+	t.Cleanup(func() { c = oldConfig })
+
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	rec := httptest.NewRecorder()
+	newHandler(config.NewConfigWithDefaults(), 0, promslog.NewNopLogger())(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d: %s", http.StatusOK, rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "mysqld_exporter_build_info") {
+		t.Fatalf("expected default registry metrics, got %q", body)
+	}
+	if !hasMetricLine(body, "mysql_up", "0") {
+		t.Fatalf("expected mysql_up 0 for the unformable target, got %q", body)
+	}
+	if strings.Contains(body, "exporter_collector_success") {
+		t.Fatalf("database collectors must not run for an unformable target, got %q", body)
+	}
+}
+
+// hasMetricLine reports whether the text exposition contains name with value.
+func hasMetricLine(body, name, value string) bool {
+	for _, line := range strings.Split(body, "\n") {
+		if line == name+" "+value {
+			return true
+		}
+	}
+	return false
 }

@@ -19,6 +19,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -31,6 +32,7 @@ import (
 
 	"github.com/alecthomas/kingpin/v2"
 	"github.com/google/go-cmp/cmp"
+	"github.com/prometheus/common/promslog"
 	"github.com/prometheus/mysqld_exporter/collector"
 	"github.com/prometheus/mysqld_exporter/config"
 )
@@ -492,5 +494,27 @@ func Test_getScrapeTimeoutSeconds(t *testing.T) {
 				t.Fatalf("unexpected timeout, got '%f' but expected '%f'", timeout, tt.wantTimeout)
 			}
 		})
+	}
+}
+
+func TestHandlerMissingClientSection(t *testing.T) {
+	// A config with only named client sections (for /probe) has no [client]
+	// section. /metrics must report that instead of forming a DSN that falls
+	// back to localhost and reconnecting on every scrape. See #840.
+	oldConfig := c
+	c = &config.AuthConfigHandler{Config: &config.AuthConfig{
+		Sections: map[string]config.MySqlConfig{"client.other": {User: "exporter"}},
+	}}
+	t.Cleanup(func() { c = oldConfig })
+
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	rec := httptest.NewRecorder()
+	newHandler(config.NewConfigWithDefaults(), 0, promslog.NewNopLogger())(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected status %d, got %d: %s", http.StatusBadRequest, rec.Code, rec.Body.String())
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "config section [client]") {
+		t.Fatalf("expected missing-client-section message, got %q", body)
 	}
 }

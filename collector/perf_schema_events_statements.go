@@ -29,7 +29,7 @@ import (
 
 const perfEventsStatementsQuery = `
 	SELECT
-	    ifnull(SCHEMA_NAME, 'NONE') as SCHEMA_NAME,
+	    ifnull(SCHEMA_NAME, '') as SCHEMA_NAME,
 	    DIGEST,
 	    LEFT(DIGEST_TEXT, %d) as DIGEST_TEXT,
 	    COUNT_STAR,
@@ -47,7 +47,8 @@ const perfEventsStatementsQuery = `
 	  FROM (
 	    SELECT *
 	    FROM performance_schema.events_statements_summary_by_digest
-	    WHERE SCHEMA_NAME NOT IN (%s)
+	    WHERE (SCHEMA_NAME IS NULL OR SCHEMA_NAME NOT IN (%s))
+	      AND DIGEST IS NOT NULL
 	      AND LAST_SEEN > DATE_SUB(NOW(), INTERVAL %d SECOND)
 	    ORDER BY LAST_SEEN DESC
 	  )Q
@@ -73,7 +74,7 @@ const perfEventsStatementsQuery = `
 
 const perfEventsStatementsQueryMySQL = `
 	SELECT
-	    ifnull(SCHEMA_NAME, 'NONE') as SCHEMA_NAME,
+	    ifnull(SCHEMA_NAME, '') as SCHEMA_NAME,
 	    DIGEST,
 	    LEFT(DIGEST_TEXT, %d) as DIGEST_TEXT,
 	    COUNT_STAR,
@@ -96,7 +97,8 @@ const perfEventsStatementsQueryMySQL = `
 	  FROM (
 	    SELECT *
 	    FROM performance_schema.events_statements_summary_by_digest
-	    WHERE SCHEMA_NAME NOT IN (%s)
+	    WHERE (SCHEMA_NAME IS NULL OR SCHEMA_NAME NOT IN (%s))
+	      AND DIGEST IS NOT NULL
 	      AND LAST_SEEN > DATE_SUB(NOW(), INTERVAL %d SECOND)
 	    ORDER BY LAST_SEEN DESC
 	  )Q

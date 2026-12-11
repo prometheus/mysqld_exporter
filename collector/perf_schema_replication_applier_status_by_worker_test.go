@@ -15,6 +15,7 @@ package collector
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -36,21 +37,28 @@ func TestScrapePerfReplicationApplierStatsByWorker(t *testing.T) {
 	columns := []string{
 		"CHANNEL_NAME",
 		"WORKER_ID",
-		"LAST_APPLIED_TRANSACTION_ORIGINAL_COMMIT_TIMESTAMP",
-		"LAST_APPLIED_TRANSACTION_IMMEDIATE_COMMIT_TIMESTAMP",
-		"LAST_APPLIED_TRANSACTION_START_APPLY_TIMESTAMP",
-		"LAST_APPLIED_TRANSACTION_END_APPLY_TIMESTAMP",
-		"APPLYING_TRANSACTION_ORIGINAL_COMMIT_TIMESTAMP",
-		"APPLYING_TRANSACTION_IMMEDIATE_COMMIT_TIMESTAMP",
-		"APPLYING_TRANSACTION_START_APPLY_TIMESTAMP",
+		"UNIX_TIMESTAMP(LAST_APPLIED_TRANSACTION_ORIGINAL_COMMIT_TIMESTAMP)",
+		"UNIX_TIMESTAMP(LAST_APPLIED_TRANSACTION_IMMEDIATE_COMMIT_TIMESTAMP)",
+		"UNIX_TIMESTAMP(LAST_APPLIED_TRANSACTION_START_APPLY_TIMESTAMP)",
+		"UNIX_TIMESTAMP(LAST_APPLIED_TRANSACTION_END_APPLY_TIMESTAMP)",
+		"UNIX_TIMESTAMP(APPLYING_TRANSACTION_ORIGINAL_COMMIT_TIMESTAMP)",
+		"UNIX_TIMESTAMP(APPLYING_TRANSACTION_IMMEDIATE_COMMIT_TIMESTAMP)",
+		"UNIX_TIMESTAMP(APPLYING_TRANSACTION_START_APPLY_TIMESTAMP)",
 	}
 
-	timeZero := "0000-00-00 00:00:00.000000"
+	// UNIX_TIMESTAMP() of a zero TIMESTAMP is 0. The other values are what
+	// MySQL returns for 2019-03-14 00:00:00.001 UTC plus 0 to 6 minutes,
+	// whatever the session time zone is.
+	timeZero := "0.000000"
 
 	stubTime := time.Date(2019, 3, 14, 0, 0, 0, int(time.Millisecond), time.UTC)
+	unix := func(d time.Duration) string {
+		t := stubTime.Add(d)
+		return fmt.Sprintf("%d.%06d", t.Unix(), t.Nanosecond()/1000)
+	}
 	rows := sqlmock.NewRows(columns).
 		AddRow("dummy_0", "0", timeZero, timeZero, timeZero, timeZero, timeZero, timeZero, timeZero).
-		AddRow("dummy_1", "1", stubTime.Format(timeLayout), stubTime.Add(1*time.Minute).Format(timeLayout), stubTime.Add(2*time.Minute).Format(timeLayout), stubTime.Add(3*time.Minute).Format(timeLayout), stubTime.Add(4*time.Minute).Format(timeLayout), stubTime.Add(5*time.Minute).Format(timeLayout), stubTime.Add(6*time.Minute).Format(timeLayout))
+		AddRow("dummy_1", "1", unix(0), unix(1*time.Minute), unix(2*time.Minute), unix(3*time.Minute), unix(4*time.Minute), unix(5*time.Minute), unix(6*time.Minute))
 	mock.ExpectQuery(sanitizeQuery(perfReplicationApplierStatsByWorkerQuery)).WillReturnRows(rows)
 
 	ch := make(chan prometheus.Metric)

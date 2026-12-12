@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -623,4 +624,26 @@ func TestReloadConfigReportsFailure(t *testing.T) {
 	if got := reloadSuccess(); got != 0 {
 		t.Fatalf("after a failed reload: got %v, want 0", got)
 	}
+}
+
+func TestFormDSNConcurrentTargets(t *testing.T) {
+	cfg := MySqlConfig{User: "user", Password: "pass"}
+
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if _, err := cfg.FormDSN("mysql.example:3306", "client"); err != nil {
+				t.Errorf("unexpected error for valid target: %v", err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if _, err := cfg.FormDSN("mysql.example", "client"); err == nil {
+				t.Error("expected an error for a target without a port")
+			}
+		}()
+	}
+	wg.Wait()
 }

@@ -47,8 +47,6 @@ var (
 		UnescapeValueDoubleQuotes: true,
 	}
 
-	err error
-
 	// Use the same pattern of TLS version strings as the mysql client binary.
 	tlsVersions = map[string]uint16{
 		"TLSv1.0": tls.VersionTLS10,
@@ -545,7 +543,7 @@ func (m MySqlConfig) FormDSN(target string, configSectionName string) (string, e
 		config.Net = "unix"
 		config.Addr = target[len(prefix):]
 	} else {
-		if _, _, err = net.SplitHostPort(target); err != nil {
+		if _, _, err := net.SplitHostPort(target); err != nil {
 			return "", fmt.Errorf("failed to parse target: %s", err)
 		}
 		config.Addr = target

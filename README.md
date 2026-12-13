@@ -155,6 +155,25 @@ collect.info_schema.tablestats                               | 5.1           | I
 collect.info_schema.schemastats                              | 5.1           | If running with userstat=1, set to true to collect schema statistics
 collect.info_schema.userstats                                | 5.1           | If running with userstat=1, set to true to collect user statistics.
 collect.mysql.user                                           | 5.5             | Collect data from mysql.user table
+collect.ndbinfo.backup_id                                    | 8.0           | Collect metrics from ndbinfo.backup_id.
+collect.ndbinfo.certificates                                 | 8.4           | Collect metrics from ndbinfo.certificates.
+collect.ndbinfo.cluster_operations                           | 5.6           | Collect metrics from ndbinfo.cluster_operations.
+collect.ndbinfo.cluster_transactions                         | 5.6           | Collect metrics from ndbinfo.cluster_transactions.
+collect.ndbinfo.config_values                                | 5.7           | Collect metrics from ndbinfo.config_params and ndbinfo.config_values.
+collect.ndbinfo.counters                                     | 5.6           | Collect metrics from ndbinfo.counters.
+collect.ndbinfo.diskpagebuffer                               | 5.6           | Collect metrics from ndbinfo.diskpagebuffer.
+collect.ndbinfo.logbuffers                                   | 5.6           | Collect metrics from ndbinfo.logbuffers.
+collect.ndbinfo.logspaces                                    | 5.6           | Collect metrics from ndbinfo.logspaces.
+collect.ndbinfo.membership                                   | 5.6           | Collect metrics from ndbinfo.membership.
+collect.ndbinfo.memoryusage                                  | 5.6           | Collect metrics from ndbinfo.memoryusage.
+collect.ndbinfo.nodes                                        | 5.6           | Collect metrics from ndbinfo.nodes.
+collect.ndbinfo.pgman_time_track_stats                       | 8.0           | Collect metrics from ndbinfo.pgman_time_track_stats.
+collect.ndbinfo.pools                                        | 5.6           | Collect metrics from ndbinfo.ndb$pools.
+collect.ndbinfo.resources                                    | 5.6           | Collect metrics from ndbinfo.resources.
+collect.ndbinfo.table_distribution_status                    | 5.7           | Collect metrics from ndbinfo.table_distribution_status.
+collect.ndbinfo.tc_time_track_stats                          | 5.6           | Collect metrics from ndbinfo.tc_time_track_stats.
+collect.ndbinfo.threadstat                                   | 5.6           | Collect metrics from ndbinfo.threadstat.
+collect.ndbinfo.transporters                                 | 5.6           | Collect metrics from ndbinfo.transporters and ndbinfo.transporter_details.
 collect.perf_schema.eventsstatements                         | 5.6           | Collect metrics from performance_schema.events_statements_summary_by_digest.
 collect.perf_schema.eventsstatements.digest_text_limit       | 5.6           | Maximum length of the normalized statement text. (default: 120)
 collect.perf_schema.eventsstatements.limit                   | 5.6           | Limit the number of events statements digests by response time. (default: 250)

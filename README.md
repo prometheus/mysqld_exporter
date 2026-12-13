@@ -137,6 +137,7 @@ collect.heartbeat.database                                   | 5.1           | D
 collect.heartbeat.table                                      | 5.1           | Table from where to collect heartbeat data. (default: heartbeat)
 collect.heartbeat.utc                                        | 5.1           | Use UTC for timestamps of the current server (`pt-heartbeat` is called with `--utc`). (default: false)
 collect.info_schema.clientstats                              | 5.5           | If running with userstat=1, set to true to collect client statistics.
+collect.info_schema.files                                    | 5.1           | Collect metrics from information_schema.files for InnoDB and NDB cluster data files.
 collect.info_schema.innodb_metrics                           | 5.6           | Collect metrics from information_schema.innodb_metrics.
 collect.info_schema.innodb_tablespaces                       | 5.7           | Collect metrics from information_schema.innodb_sys_tablespaces.
 collect.info_schema.innodb_trx                               | 5.5           | Collect active InnoDB transaction counts and oldest transaction age by state (disabled by default).

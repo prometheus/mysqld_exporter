@@ -124,6 +124,7 @@ func AllScrapers(cfg config.Config) []Scraper {
 		ScrapeInnodbCmp(emptyConfig),
 		ScrapeInnodbCmpMem(emptyConfig),
 		ScrapeQueryResponseTime(emptyConfig),
+		ScrapeFiles(emptyConfig),
 		ScrapeEngineTokudbStatus(emptyConfig),
 		ScrapeEngineInnodbStatus(emptyConfig),
 		ScrapeHeartbeat(cfg.Heartbeat),

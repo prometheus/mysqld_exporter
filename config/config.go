@@ -221,6 +221,7 @@ func DefaultCollectorConfig() map[string]bool {
 		"info_schema.innodb_cmp":                           true,
 		"info_schema.innodb_cmpmem":                        true,
 		"info_schema.query_response_time":                  true,
+		"info_schema.files":                                false,
 		"engine_tokudb_status":                             false,
 		"engine_innodb_status":                             false,
 		"heartbeat":                                        false,

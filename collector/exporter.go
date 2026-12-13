@@ -182,7 +182,9 @@ func New(ctx context.Context, dsn string, scrapers []Scraper, logger *slog.Logge
 		dsnParams = append(dsnParams, sessionSettingsParam)
 	}
 
-	if strings.Contains(dsn, "?") {
+	// Only look for an existing query string after the last '/', like
+	// mysql.ParseDSN does, so a '?' in the user or password is ignored.
+	if strings.Contains(dsn[strings.LastIndex(dsn, "/")+1:], "?") {
 		dsn = dsn + "&"
 	} else {
 		dsn = dsn + "?"

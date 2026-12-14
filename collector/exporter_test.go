@@ -230,7 +230,7 @@ func TestNewInstanceConnectionPool(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			inst, err := newInstance(ctx, connDSN, tt.maxOpen, tt.maxIdle, tt.lifetime, nil)
+			inst, err := newInstance(ctx, connDSN, tt.maxOpen, tt.maxIdle, tt.lifetime)
 			if err != nil {
 				t.Fatal(err)
 			}

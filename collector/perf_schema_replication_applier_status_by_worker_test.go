@@ -15,11 +15,15 @@ package collector
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"math"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/go-sql-driver/mysql"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/prometheus/common/promslog"
@@ -95,5 +99,93 @@ func TestScrapePerfReplicationApplierStatsByWorker(t *testing.T) {
 	// Ensure all SQL queries were executed
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("there were unfulfilled exceptions: %s", err)
+	}
+}
+
+func TestScrapePerfReplicationApplierStatsByWorkerIntegration(t *testing.T) {
+	connDSN := os.Getenv("TEST_MYSQL_DSN")
+	if connDSN == "" {
+		t.Skip("TEST_MYSQL_DSN is not set")
+	}
+
+	// Use a session time zone other than UTC, so that a conversion that
+	// depends on the time zone gives a wrong value.
+	cfg, err := mysql.ParseDSN(connDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Params == nil {
+		cfg.Params = map[string]string{}
+	}
+	cfg.Params["time_zone"] = "'+06:00'"
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+
+	inst, err := newInstance(ctx, cfg.FormatDSN(), 1, 1, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = inst.Close() })
+
+	if inst.flavor != FlavorMySQL || inst.versionMajorMinor < (ScrapePerfReplicationApplierStatsByWorker{}).Version() {
+		t.Skip("replication_applier_status_by_worker timestamp columns require MySQL 8.0 or newer")
+	}
+
+	// The scraped columns are TIMESTAMP(6). Check that UNIX_TIMESTAMP() of
+	// such a column gives the UTC value in a +06:00 session, and NULL for NULL.
+	db := inst.getDB()
+	for _, query := range []string{
+		"CREATE DATABASE IF NOT EXISTS mysqld_exporter_test",
+		"DROP TABLE IF EXISTS mysqld_exporter_test.applier_timestamps",
+		"CREATE TABLE mysqld_exporter_test.applier_timestamps (id INT PRIMARY KEY, ts TIMESTAMP(6) NULL)",
+		"INSERT INTO mysqld_exporter_test.applier_timestamps VALUES (1, '2023-11-15 04:13:20.123456'), (2, NULL)",
+	} {
+		if _, err := db.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), "DROP TABLE IF EXISTS mysqld_exporter_test.applier_timestamps")
+	})
+
+	rows, err := db.QueryContext(ctx, "SELECT UNIX_TIMESTAMP(ts) FROM mysqld_exporter_test.applier_timestamps ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []sql.NullFloat64
+	for rows.Next() {
+		var v sql.NullFloat64
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, v)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	_ = rows.Close()
+	// 2023-11-15 04:13:20.123456 +06:00 is 2023-11-14 22:13:20.123456 UTC.
+	if len(got) != 2 || !got[0].Valid || math.Abs(got[0].Float64-1700000000.123456) > 1e-6 || got[1].Valid {
+		t.Fatalf("UNIX_TIMESTAMP() of TIMESTAMP(6) values: got %v, want [1700000000.123456 NULL]", got)
+	}
+
+	// Run the collector query itself. Without replication the table has
+	// no rows; on a replica, no timestamp may be in the future.
+	ch := make(chan prometheus.Metric)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- ScrapePerfReplicationApplierStatsByWorker{}.Scrape(ctx, inst, ch, promslog.NewNopLogger())
+		close(ch)
+	}()
+	maxTimestamp := float64(time.Now().Add(time.Minute).Unix())
+	for m := range ch {
+		got := readMetric(m)
+		if got.value > maxTimestamp {
+			t.Errorf("%v: timestamp %f is in the future", got.labels, got.value)
+		}
+	}
+	if err := <-errCh; err != nil {
+		t.Fatal(err)
 	}
 }

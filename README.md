@@ -157,6 +157,7 @@ collect.info_schema.userstats                                | 5.1           | I
 collect.mysql.user                                           | 5.5             | Collect data from mysql.user table
 collect.ndbinfo.backup_id                                    | 8.0           | Collect metrics from ndbinfo.backup_id.
 collect.ndbinfo.certificates                                 | 8.4           | Collect metrics from ndbinfo.certificates.
+collect.ndbinfo.cluster_locks                                | 5.6           | Collect metrics from ndbinfo.cluster_locks.
 collect.ndbinfo.cluster_operations                           | 5.6           | Collect metrics from ndbinfo.cluster_operations.
 collect.ndbinfo.cluster_transactions                         | 5.6           | Collect metrics from ndbinfo.cluster_transactions.
 collect.ndbinfo.config_values                                | 5.7           | Collect metrics from ndbinfo.config_params and ndbinfo.config_values.

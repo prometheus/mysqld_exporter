@@ -230,6 +230,7 @@ func DefaultCollectorConfig() map[string]bool {
 		"info_schema.rocksdb_perf_context":                 false,
 		"ndbinfo.backup_id":                                false,
 		"ndbinfo.certificates":                             false,
+		"ndbinfo.cluster_locks":                            false,
 		"ndbinfo.cluster_operations":                       false,
 		"ndbinfo.cluster_transactions":                     false,
 		"ndbinfo.config_values":                            false,

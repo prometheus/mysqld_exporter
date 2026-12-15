@@ -133,6 +133,7 @@ func AllScrapers(cfg config.Config) []Scraper {
 		ScrapeRocksDBPerfContext(emptyConfig),
 		ScrapeNDBInfoBackupID(emptyConfig),
 		ScrapeNDBInfoCertificates(emptyConfig),
+		ScrapeNDBInfoClusterLocks(emptyConfig),
 		ScrapeNDBInfoClusterOperations(emptyConfig),
 		ScrapeNDBInfoClusterTransactions(emptyConfig),
 		ScrapeNDBInfoConfigValues(emptyConfig),

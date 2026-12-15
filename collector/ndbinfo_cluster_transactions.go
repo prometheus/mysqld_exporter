@@ -29,7 +29,7 @@ const ndbinfoClusterTransactionsQuery = `
 	SELECT
 		node_id,
 		IFNULL(state, '') AS state,
-		MAX(inactive_seconds) AS max_inactive_seconds,
+		IFNULL(MAX(inactive_seconds), 0) AS max_inactive_seconds,
 		COUNT(DISTINCT transid) AS count
 	FROM ndbinfo.cluster_transactions
 	GROUP BY node_id, state;
@@ -37,15 +37,15 @@ const ndbinfoClusterTransactionsQuery = `
 
 // Metric descriptors.
 var (
-	ndbinfoClusterTransactionsDescCount = prometheus.NewDesc(
-		prometheus.BuildFQName(namespace, ndbinfo, "cluster_transactions_count"),
-		"Total count of transactions.",
-		[]string{"node_id", "state"}, nil,
-	)
 	ndbinfoClusterTransactionsDescMaxInactivity = prometheus.NewDesc(
 		prometheus.BuildFQName(namespace, ndbinfo, "cluster_transactions_max_inactive_seconds"),
-		"Longest inactive transaction time in the entire cluster, in seconds.",
-		nil, nil,
+		"Longest inactive transaction time by node id and transaction state, in seconds.",
+		[]string{"node_id", "state"}, nil,
+	)
+	ndbinfoClusterTransactionsDescCount = prometheus.NewDesc(
+		prometheus.BuildFQName(namespace, ndbinfo, "cluster_transactions_count"),
+		"Number of active NDB transactions by node id and transaction state.",
+		[]string{"node_id", "state"}, nil,
 	)
 )
 
@@ -82,7 +82,6 @@ func (ScrapeNDBInfoClusterTransactions) Scrape(ctx context.Context, instance *in
 		nodeID, state             string
 		maxInactiveSeconds, count uint64
 	)
-	var totalMaxInactiveSeconds *uint64 = nil
 	for rows.Next() {
 		if err := rows.Scan(
 			&nodeID, &state,
@@ -91,16 +90,13 @@ func (ScrapeNDBInfoClusterTransactions) Scrape(ctx context.Context, instance *in
 			return fmt.Errorf("scan NDB cluster transactions: %w", err)
 		}
 		ch <- prometheus.MustNewConstMetric(
+			ndbinfoClusterTransactionsDescMaxInactivity, prometheus.GaugeValue, float64(maxInactiveSeconds),
+			nodeID, state,
+		)
+		ch <- prometheus.MustNewConstMetric(
 			ndbinfoClusterTransactionsDescCount, prometheus.GaugeValue, float64(count),
 			nodeID, state,
 		)
-		if totalMaxInactiveSeconds == nil || maxInactiveSeconds > *totalMaxInactiveSeconds {
-			new := maxInactiveSeconds
-			totalMaxInactiveSeconds = &new
-		}
-	}
-	if totalMaxInactiveSeconds != nil {
-		ch <- prometheus.MustNewConstMetric(ndbinfoClusterTransactionsDescMaxInactivity, prometheus.GaugeValue, float64(*totalMaxInactiveSeconds))
 	}
 	return rows.Err()
 }

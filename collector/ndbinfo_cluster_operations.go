@@ -30,7 +30,7 @@ const ndbinfoClusterOperationsQuery = `
 		node_id,
 		operation_type,
 		IFNULL(state, '') AS state,
-		tableid,
+		IFNULL(tableid, '') AS tableid,
 		COUNT(*) AS count
 	FROM ndbinfo.cluster_operations
 	GROUP BY node_id, operation_type, state, tableid;
@@ -40,7 +40,7 @@ const ndbinfoClusterOperationsQuery = `
 var (
 	ndbinfoClusterOperationsDescCount = prometheus.NewDesc(
 		prometheus.BuildFQName(namespace, ndbinfo, "cluster_operations_count"),
-		"Total count of current cluster operations.",
+		"Number of current transaction operations.",
 		[]string{"node_id", "operation_type", "state", "tableid"}, nil,
 	)
 )

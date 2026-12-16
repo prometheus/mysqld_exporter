@@ -10,6 +10,7 @@ Prometheus exporter for MySQL server metrics.
 Supported versions:
 * MySQL >= 5.6.
 * MariaDB >= 10.3
+* NDB Cluster >= 7.6 (MySQL 5.7)
 
 NOTE: Not all collection methods are supported on MySQL/MariaDB < 5.6
 
@@ -381,6 +382,14 @@ reported. On MySQL >= 8.0, table sizes in
 `information_schema.tables` are cached according to
 [`information_schema_stats_expiry`](https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html#sysvar_information_schema_stats_expiry)
 (24 hours by default), so the metric may lag behind the actual size.
+
+## MySQL NDB Cluster Support
+
+`mysqld_exporter` supports collecting operational and status metrics from MySQL NDB Cluster deployments via the `ndbinfo` virtual database. To enable specific NDB cluster collectors, pass the corresponding `--collect.ndbinfo.*` flags. These collectors require `SELECT` privileges on `ndbinfo.*`, which are included in the [required grants](#required-grants).
+
+Positioning this exporter on one of the NDB cluster API nodes is sufficient. For high availability, an exporter can be positioned to look at all of them, but this causes the same metrics to be fetched multiple times.
+
+To obtain details from the `ndbinfo.files` table, reading the `information_schema.files` table is sufficient. With the `--collect.info_schema.files` flag, details from this table will be reflected to Prometheus.
 
 ## Filtering enabled collectors
 

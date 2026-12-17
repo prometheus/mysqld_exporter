@@ -16,7 +16,10 @@ package collector
 import (
 	"context"
 	"fmt"
+	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/blang/semver/v4"
@@ -174,5 +177,102 @@ func TestScrapePerfEventsStatementsMySQL8028(t *testing.T) {
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("there were unfulfilled expectations: %s", err)
+	}
+}
+
+func TestScrapePerfEventsStatementsNoDefaultSchemaIntegration(t *testing.T) {
+	connDSN := os.Getenv("TEST_MYSQL_DSN")
+	if connDSN == "" {
+		t.Skip("TEST_MYSQL_DSN is not set")
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+
+	inst, err := newInstance(ctx, connDSN, 1, 1, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = inst.Close() })
+
+	if inst.versionMajorMinor < (ScrapePerfEventsStatements{}).Version() {
+		t.Skip("statement digest collector requires MySQL 5.6 or newer")
+	}
+	var performanceSchema bool
+	if err := inst.getDB().QueryRowContext(ctx, "SELECT @@performance_schema").Scan(&performanceSchema); err != nil {
+		t.Fatal(err)
+	}
+	if !performanceSchema {
+		t.Skip("performance_schema is disabled")
+	}
+
+	conn, err := inst.getDB().Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var defaultSchema *string
+	if err := conn.QueryRowContext(ctx, "SELECT DATABASE()").Scan(&defaultSchema); err != nil {
+		t.Fatal(err)
+	}
+	if defaultSchema != nil {
+		t.Skip("TEST_MYSQL_DSN selects a default database")
+	}
+
+	// Statements run without a default database have a NULL SCHEMA_NAME.
+	// The alias is unique per run, so the digest is new and its count is exact.
+	alias := fmt.Sprintf("no_default_schema_%d", time.Now().UnixNano())
+	for range 3 {
+		if _, err := conn.ExecContext(ctx, "SELECT 1 AS "+alias); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A full digest table counts further statements in one row whose
+	// SCHEMA_NAME and DIGEST are NULL.
+	var overflowRows int
+	if err := conn.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM performance_schema.events_statements_summary_by_digest
+		WHERE DIGEST IS NULL
+	`).Scan(&overflowRows); err != nil {
+		t.Fatal(err)
+	}
+	// Release the instance's only connection for the scrape.
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	scraper := ScrapePerfEventsStatements{
+		DigestTextLimit: config.DefaultPerfSchemaEventsStatementsDigestTextLimit,
+		TimeLimit:       config.DefaultPerfSchemaEventsStatementsTimeLimit,
+		Limit:           100000,
+	}
+	ch := make(chan prometheus.Metric)
+	result := make(chan error, 1)
+	go func() {
+		result <- scraper.Scrape(ctx, inst, ch, promslog.NewNopLogger())
+		close(ch)
+	}()
+	var got []MetricResult
+	for m := range ch {
+		metric := readMetric(m)
+		if metric.labels["digest"] == "" {
+			t.Errorf("exported a series without a digest: %+v", metric)
+		}
+		if m.Desc() == performanceSchemaEventsStatementsDesc && strings.Contains(metric.labels["digest_text"], alias) {
+			got = append(got, metric)
+		}
+	}
+	if err := <-result; err != nil {
+		t.Fatalf("scraping statement digests: %v", err)
+	}
+	if overflowRows != 0 {
+		t.Skip("statement digest table is full, so the statement was counted in its overflow row")
+	}
+
+	if len(got) != 1 {
+		t.Fatalf("got %d mysql_perf_schema_events_statements_total series for the statement, want 1", len(got))
+	}
+	if got[0].labels["schema"] != "" || got[0].value != 3 || got[0].metricType != dto.MetricType_COUNTER {
+		t.Fatalf("got %+v, want counter with an empty schema and value 3", got[0])
 	}
 }

@@ -15,27 +15,30 @@ package collector
 
 import (
 	"context"
+	"database/sql"
 	"log/slog"
-	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/mysqld_exporter/config"
 )
 
+// The timestamp columns are TIMESTAMP(6), which MySQL renders in the session
+// time zone. UNIX_TIMESTAMP() returns their internal UTC value, so the result
+// does not depend on the server or session time zone. A zero timestamp (no
+// transaction) gives 0, and NULL is reported as 0.
 const perfReplicationApplierStatsByWorkerQuery = `
-	SELECT 
-	    CHANNEL_NAME,
+	SELECT
+		CHANNEL_NAME,
 		WORKER_ID,
-		LAST_APPLIED_TRANSACTION_ORIGINAL_COMMIT_TIMESTAMP,
-		LAST_APPLIED_TRANSACTION_IMMEDIATE_COMMIT_TIMESTAMP,
-		LAST_APPLIED_TRANSACTION_START_APPLY_TIMESTAMP,
-		LAST_APPLIED_TRANSACTION_END_APPLY_TIMESTAMP,
-		APPLYING_TRANSACTION_ORIGINAL_COMMIT_TIMESTAMP,
-		APPLYING_TRANSACTION_IMMEDIATE_COMMIT_TIMESTAMP, 
-	  	APPLYING_TRANSACTION_START_APPLY_TIMESTAMP
-    FROM performance_schema.replication_applier_status_by_worker
+		UNIX_TIMESTAMP(LAST_APPLIED_TRANSACTION_ORIGINAL_COMMIT_TIMESTAMP),
+		UNIX_TIMESTAMP(LAST_APPLIED_TRANSACTION_IMMEDIATE_COMMIT_TIMESTAMP),
+		UNIX_TIMESTAMP(LAST_APPLIED_TRANSACTION_START_APPLY_TIMESTAMP),
+		UNIX_TIMESTAMP(LAST_APPLIED_TRANSACTION_END_APPLY_TIMESTAMP),
+		UNIX_TIMESTAMP(APPLYING_TRANSACTION_ORIGINAL_COMMIT_TIMESTAMP),
+		UNIX_TIMESTAMP(APPLYING_TRANSACTION_IMMEDIATE_COMMIT_TIMESTAMP),
+		UNIX_TIMESTAMP(APPLYING_TRANSACTION_START_APPLY_TIMESTAMP)
+	FROM performance_schema.replication_applier_status_by_worker
 	`
-const timeLayout = "2006-01-02 15:04:05.000000"
 
 // Metric descriptors.
 var (
@@ -109,127 +112,32 @@ func (ScrapePerfReplicationApplierStatsByWorker) Scrape(ctx context.Context, ins
 	}
 	defer perfReplicationApplierStatsByWorkerRows.Close()
 
-	var (
-		channelName, workerId                                                                     string
-		lastAppliedTransactionOriginalCommit, lastAppliedTransactionImmediateCommit               string
-		lastAppliedTransactionStartApply, lastAppliedTransactionEndApply                          string
-		applyingTransactionOriginalCommit, applyingTransactionImmediateCommit                     string
-		applyingTransactionStartApply                                                             string
-		lastAppliedTransactionOriginalCommitSeconds, lastAppliedTransactionImmediateCommitSeconds float64
-		lastAppliedTransactionStartApplySeconds, lastAppliedTransactionEndApplySeconds            float64
-		applyingTransactionOriginalCommitSeconds, applyingTransactionImmediateCommitSeconds       float64
-		applyingTransactionStartApplySeconds                                                      float64
-	)
+	var channelName, workerId string
+	var values [7]sql.NullFloat64
+	descs := [7]*prometheus.Desc{
+		performanceSchemaReplicationApplierStatsByWorkerLastAppliedTransactionOriginalCommitSecondDesc,
+		performanceSchemaReplicationApplierStatsByWorkerLastAppliedTransactionImmediateCommitSecondDesc,
+		performanceSchemaReplicationApplierStatsByWorkerLastAppliedTransactionStartApplySecondDesc,
+		performanceSchemaReplicationApplierStatsByWorkerLastAppliedTransactionEndApplySecondDesc,
+		performanceSchemaReplicationApplierStatsByWorkerApplyingTransactionOriginalCommitSecondDesc,
+		performanceSchemaReplicationApplierStatsByWorkerApplyingTransactionImmediateCommitSecondDesc,
+		performanceSchemaReplicationApplierStatsByWorkerApplyingTransactionStartApplySecondDesc,
+	}
 
 	for perfReplicationApplierStatsByWorkerRows.Next() {
 		if err := perfReplicationApplierStatsByWorkerRows.Scan(
 			&channelName, &workerId,
-			&lastAppliedTransactionOriginalCommit, &lastAppliedTransactionImmediateCommit,
-			&lastAppliedTransactionStartApply, &lastAppliedTransactionEndApply,
-			&applyingTransactionOriginalCommit, &applyingTransactionImmediateCommit,
-			&applyingTransactionStartApply,
+			&values[0], &values[1], &values[2], &values[3],
+			&values[4], &values[5], &values[6],
 		); err != nil {
 			return err
 		}
 
-		lastAppliedTransactionOriginalCommitTime, err := time.Parse(timeLayout, lastAppliedTransactionOriginalCommit)
-		if err != nil {
-			lastAppliedTransactionOriginalCommitTime = time.Time{}
+		for i, desc := range descs {
+			ch <- prometheus.MustNewConstMetric(
+				desc, prometheus.GaugeValue, values[i].Float64, channelName, workerId,
+			)
 		}
-		// Check if the value is 0, use a real 0
-		if !lastAppliedTransactionOriginalCommitTime.IsZero() {
-			lastAppliedTransactionOriginalCommitSeconds = float64(lastAppliedTransactionOriginalCommitTime.UnixNano()) / 1e9
-		} else {
-			lastAppliedTransactionOriginalCommitSeconds = 0
-		}
-		ch <- prometheus.MustNewConstMetric(
-			performanceSchemaReplicationApplierStatsByWorkerLastAppliedTransactionOriginalCommitSecondDesc,
-			prometheus.GaugeValue, lastAppliedTransactionOriginalCommitSeconds, channelName, workerId,
-		)
-
-		lastAppliedTransactionImmediateCommitTime, err := time.Parse(timeLayout, lastAppliedTransactionImmediateCommit)
-		if err != nil {
-			lastAppliedTransactionImmediateCommitTime = time.Time{}
-		}
-		if !lastAppliedTransactionImmediateCommitTime.IsZero() {
-			lastAppliedTransactionImmediateCommitSeconds = float64(lastAppliedTransactionImmediateCommitTime.UnixNano()) / 1e9
-		} else {
-			lastAppliedTransactionImmediateCommitSeconds = 0
-		}
-		ch <- prometheus.MustNewConstMetric(
-			performanceSchemaReplicationApplierStatsByWorkerLastAppliedTransactionImmediateCommitSecondDesc,
-			prometheus.GaugeValue, lastAppliedTransactionImmediateCommitSeconds, channelName, workerId,
-		)
-
-		lastAppliedTransactionStartApplyTime, err := time.Parse(timeLayout, lastAppliedTransactionStartApply)
-		if err != nil {
-			lastAppliedTransactionStartApplyTime = time.Time{}
-		}
-		if !lastAppliedTransactionStartApplyTime.IsZero() {
-			lastAppliedTransactionStartApplySeconds = float64(lastAppliedTransactionStartApplyTime.UnixNano()) / 1e9
-		} else {
-			lastAppliedTransactionStartApplySeconds = 0
-		}
-		ch <- prometheus.MustNewConstMetric(
-			performanceSchemaReplicationApplierStatsByWorkerLastAppliedTransactionStartApplySecondDesc,
-			prometheus.GaugeValue, lastAppliedTransactionStartApplySeconds, channelName, workerId,
-		)
-
-		lastAppliedTransactionEndApplyTime, err := time.Parse(timeLayout, lastAppliedTransactionEndApply)
-		if err != nil {
-			lastAppliedTransactionEndApplyTime = time.Time{}
-		}
-		if !lastAppliedTransactionEndApplyTime.IsZero() {
-			lastAppliedTransactionEndApplySeconds = float64(lastAppliedTransactionEndApplyTime.UnixNano()) / 1e9
-		} else {
-			lastAppliedTransactionEndApplySeconds = 0
-		}
-		ch <- prometheus.MustNewConstMetric(
-			performanceSchemaReplicationApplierStatsByWorkerLastAppliedTransactionEndApplySecondDesc,
-			prometheus.GaugeValue, lastAppliedTransactionEndApplySeconds, channelName, workerId,
-		)
-
-		applyingTransactionOriginalCommitTime, err := time.Parse(timeLayout, applyingTransactionOriginalCommit)
-		if err != nil {
-			applyingTransactionOriginalCommitTime = time.Time{}
-		}
-		if !applyingTransactionOriginalCommitTime.IsZero() {
-			applyingTransactionOriginalCommitSeconds = float64(applyingTransactionOriginalCommitTime.UnixNano()) / 1e9
-		} else {
-			applyingTransactionOriginalCommitSeconds = 0
-		}
-		ch <- prometheus.MustNewConstMetric(
-			performanceSchemaReplicationApplierStatsByWorkerApplyingTransactionOriginalCommitSecondDesc,
-			prometheus.GaugeValue, applyingTransactionOriginalCommitSeconds, channelName, workerId,
-		)
-
-		applyingTransactionImmediateCommitTime, err := time.Parse(timeLayout, applyingTransactionImmediateCommit)
-		if err != nil {
-			applyingTransactionImmediateCommitTime = time.Time{}
-		}
-		if !applyingTransactionImmediateCommitTime.IsZero() {
-			applyingTransactionImmediateCommitSeconds = float64(applyingTransactionImmediateCommitTime.UnixNano()) / 1e9
-		} else {
-			applyingTransactionImmediateCommitSeconds = 0
-		}
-		ch <- prometheus.MustNewConstMetric(
-			performanceSchemaReplicationApplierStatsByWorkerApplyingTransactionImmediateCommitSecondDesc,
-			prometheus.GaugeValue, applyingTransactionImmediateCommitSeconds, channelName, workerId,
-		)
-
-		applyingTransactionStartApplyTime, err := time.Parse(timeLayout, applyingTransactionStartApply)
-		if err != nil {
-			applyingTransactionStartApplyTime = time.Time{}
-		}
-		if !applyingTransactionStartApplyTime.IsZero() {
-			applyingTransactionStartApplySeconds = float64(applyingTransactionStartApplyTime.UnixNano()) / 1e9
-		} else {
-			applyingTransactionStartApplySeconds = 0
-		}
-		ch <- prometheus.MustNewConstMetric(
-			performanceSchemaReplicationApplierStatsByWorkerApplyingTransactionStartApplySecondDesc,
-			prometheus.GaugeValue, applyingTransactionStartApplySeconds, channelName, workerId,
-		)
 	}
 	return nil
 }

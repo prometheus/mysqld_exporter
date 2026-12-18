@@ -268,6 +268,17 @@ func init() {
 	prometheus.MustRegister(versioncollector.NewCollector("mysqld_exporter"))
 }
 
+func handleReload(reload func() error, configFile string, logger *slog.Logger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := reload(); err != nil {
+			logger.Warn("Error reloading host config", "file", configFile, "error", err)
+			http.Error(w, "failed to reload config", http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write([]byte(`ok`))
+	}
+}
+
 func newHandler(baseConfig config.Config, timeoutOffsetSeconds float64, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		const authModule string = "client"
@@ -431,13 +442,9 @@ func main() {
 		http.Handle("/", landingPage)
 	}
 	http.HandleFunc("/probe", handleProbe(cfg, *timeoutOffset, logger))
-	http.HandleFunc("/-/reload", func(w http.ResponseWriter, r *http.Request) {
-		if err = c.ReloadConfig(*configMycnf, *mysqldAddress, *mysqldUser, *tlsInsecureSkipVerify, logger); err != nil {
-			logger.Warn("Error reloading host config", "file", *configMycnf, "error", err)
-			return
-		}
-		_, _ = w.Write([]byte(`ok`))
-	})
+	http.HandleFunc("/-/reload", handleReload(func() error {
+		return c.ReloadConfig(*configMycnf, *mysqldAddress, *mysqldUser, *tlsInsecureSkipVerify, logger)
+	}, *configMycnf, logger))
 	srv := &http.Server{}
 	if err := web.ListenAndServe(srv, toolkitFlags, logger); err != nil {
 		logger.Error("Error starting HTTP server", "err", err)

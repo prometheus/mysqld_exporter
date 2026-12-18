@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/common/promslog"
 	"github.com/smartystreets/goconvey/convey"
@@ -149,6 +150,33 @@ func TestExporterWithOpts(t *testing.T) {
 				SetSlowLogFilter(true),
 			)
 			convey.So(exporter.dsn, convey.ShouldEqual, "root@/mysql?parseTime=true&lock_wait_timeout=30&log_slow_filter=%27tmp_table_on_disk,filesort_on_disk%27")
+		})
+
+		convey.Convey("Password containing a question mark", func() {
+			// Build the DSN the same way config.FormDSN does for a .my.cnf
+			// with a password containing '?'.
+			cfg := mysql.NewConfig()
+			cfg.User = "user"
+			cfg.Passwd = "pa?ss"
+			cfg.Net = "tcp"
+			cfg.Addr = "127.0.0.1:3306"
+			pwDSN := cfg.FormatDSN()
+			convey.So(pwDSN, convey.ShouldEqual, "user:pa?ss@tcp(127.0.0.1:3306)/")
+
+			exporter := New(
+				context.Background(),
+				pwDSN,
+				[]Scraper{},
+				promslog.NewNopLogger(),
+				EnableLockWaitTimeout(true),
+				SetLockWaitTimeout(30),
+			)
+			convey.So(exporter.dsn, convey.ShouldEqual, "user:pa?ss@tcp(127.0.0.1:3306)/?lock_wait_timeout=30")
+			parsed, err := mysql.ParseDSN(exporter.dsn)
+			convey.So(err, convey.ShouldBeNil)
+			convey.So(parsed.Passwd, convey.ShouldEqual, "pa?ss")
+			convey.So(parsed.DBName, convey.ShouldEqual, "")
+			convey.So(parsed.Params["lock_wait_timeout"], convey.ShouldEqual, "30")
 		})
 	})
 }

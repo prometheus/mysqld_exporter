@@ -268,10 +268,6 @@ func init() {
 	prometheus.MustRegister(versioncollector.NewCollector("mysqld_exporter"))
 }
 
-// handleReload serves /-/reload. A failed reload is answered with a 500, so
-// that whoever triggered it can tell it apart from a successful one. The
-// error is only logged, not returned: a parse error can quote a line of the
-// config file, and that file holds credentials.
 func handleReload(reload func() error, configFile string, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := reload(); err != nil {

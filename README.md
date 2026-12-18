@@ -13,6 +13,8 @@ Supported versions:
 
 NOTE: Not all collection methods are supported on MySQL/MariaDB < 5.6
 
+User documentation is in the [docs](docs/README.md) directory.
+
 ## Building and running
 
 ### Required Grants

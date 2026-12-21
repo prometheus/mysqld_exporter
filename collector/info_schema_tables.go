@@ -107,6 +107,9 @@ func (s ScrapeTableSchema) Scrape(ctx context.Context, instance *instance, ch ch
 			}
 			dbList = append(dbList, database)
 		}
+		if err := dbListRows.Err(); err != nil {
+			return err
+		}
 	} else {
 		dbList = strings.Split(s.Databases, ",")
 	}
@@ -169,6 +172,9 @@ func (s ScrapeTableSchema) Scrape(ctx context.Context, instance *instance, ch ch
 				infoSchemaTablesSizeDesc, prometheus.GaugeValue, float64(dataFree),
 				tableSchema, tableName, "data_free",
 			)
+		}
+		if err := tableSchemaRows.Err(); err != nil {
+			return err
 		}
 	}
 

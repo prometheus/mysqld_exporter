@@ -40,6 +40,8 @@ groups:
   - alert: MySQLReplicationNotRunning
     expr: mysql_slave_status_slave_io_running == 0 or mysql_slave_status_slave_sql_running
       == 0
+      or mysql_slave_status_replica_io_running == 0 or mysql_slave_status_replica_sql_running
+      == 0
     for: 2m
     labels:
       severity: critical

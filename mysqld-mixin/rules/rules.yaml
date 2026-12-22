@@ -3,9 +3,11 @@ groups:
   rules:
 
   # Record slave lag seconds for pre-computed timeseries that takes
-  # `mysql_slave_status_sql_delay` into account
+  # `mysql_slave_status_sql_delay` into account. MySQL 8.4 and later only have
+  # `SHOW REPLICA STATUS`, which reports the lag as `Seconds_Behind_Source`.
   - record: instance:mysql_slave_lag_seconds
-    expr: mysql_slave_status_seconds_behind_master - mysql_slave_status_sql_delay
+    expr: (mysql_slave_status_seconds_behind_master or mysql_slave_status_seconds_behind_source)
+      - mysql_slave_status_sql_delay
 
   # Record slave lag via heartbeat method
   - record: instance:mysql_heartbeat_lag_seconds

@@ -91,6 +91,10 @@ var (
 		"exporter.conn_max_lifetime",
 		"Maximum amount of time a connection may be reused during a scrape (e.g. 60s, 5m). 0 disables the lifetime limit.",
 	).Default(config.DefaultExporterConnMaxLifetime.String()).Duration()
+	exporterRejectOverlappingScrapes = kingpin.Flag(
+		"exporter.reject_overlapping_scrapes",
+		"Reply 503 with a Retry-After header to a scrape of a target while an earlier scrape of the same target is still running, on both the metrics path and /probe.",
+	).Default("false").Bool()
 	collectHeartbeatDatabase = kingpin.Flag(
 		"collect.heartbeat.database",
 		"Database from where to collect heartbeat data",
@@ -409,7 +413,11 @@ func main() {
 			cfg.Collectors[scraperName] = true
 		}
 	}
-	handlerFunc := newHandler(cfg, *timeoutOffset, logger)
+	var guard *scrapeGuard
+	if *exporterRejectOverlappingScrapes {
+		guard = newScrapeGuard()
+	}
+	handlerFunc := guard.wrap(newHandler(cfg, *timeoutOffset, logger), logger)
 	http.Handle(*metricsPath, promhttp.InstrumentMetricHandler(prometheus.DefaultRegisterer, handlerFunc))
 	if *metricsPath != "/" && *metricsPath != "" {
 		landingConfig := web.LandingConfig{
@@ -430,7 +438,7 @@ func main() {
 		}
 		http.Handle("/", landingPage)
 	}
-	http.HandleFunc("/probe", handleProbe(cfg, *timeoutOffset, logger))
+	http.HandleFunc("/probe", guard.wrap(handleProbe(cfg, *timeoutOffset, logger), logger))
 	http.HandleFunc("/-/reload", func(w http.ResponseWriter, r *http.Request) {
 		if err = c.ReloadConfig(*configMycnf, *mysqldAddress, *mysqldUser, *tlsInsecureSkipVerify, logger); err != nil {
 			logger.Warn("Error reloading host config", "file", *configMycnf, "error", err)

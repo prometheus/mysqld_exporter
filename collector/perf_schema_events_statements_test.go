@@ -36,7 +36,7 @@ func TestScrapePerfEventsStatements(t *testing.T) {
 
 	columns := []string{
 		"SCHEMA_NAME", "DIGEST", "DIGEST_TEXT",
-		"COUNT_STAR", "SUM_TIMER_WAIT", "SUM_ERRORS", "SUM_WARNINGS",
+		"COUNT_STAR", "SUM_TIMER_WAIT", "SUM_LOCK_TIME", "SUM_ERRORS", "SUM_WARNINGS",
 		"SUM_ROWS_AFFECTED", "SUM_ROWS_SENT", "SUM_ROWS_EXAMINED",
 		"SUM_CREATED_TMP_DISK_TABLES", "SUM_CREATED_TMP_TABLES", "SUM_SORT_MERGE_PASSES",
 		"SUM_SORT_ROWS", "SUM_NO_INDEX_USED",
@@ -45,7 +45,7 @@ func TestScrapePerfEventsStatements(t *testing.T) {
 	rows := sqlmock.NewRows(columns).
 		AddRow(
 			"db1", "digest1", "SELECT * FROM test",
-			100, 1000, 1, 2,
+			100, 1000, 30, 1, 2,
 			50, 100, 150,
 			1, 2, 3,
 			100, 1)
@@ -69,7 +69,7 @@ func TestScrapePerfEventsStatements(t *testing.T) {
 	expected := []MetricResult{
 		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 100, metricType: dto.MetricType_COUNTER},
 		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 1000 / picoSeconds, metricType: dto.MetricType_COUNTER},
-		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 0, metricType: dto.MetricType_COUNTER},
+		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 30 / picoSeconds, metricType: dto.MetricType_COUNTER},
 		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 0, metricType: dto.MetricType_COUNTER},
 		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 1, metricType: dto.MetricType_COUNTER},
 		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 2, metricType: dto.MetricType_COUNTER},
@@ -166,6 +166,83 @@ func TestScrapePerfEventsStatementsMySQL8028(t *testing.T) {
 	}
 
 	convey.Convey("MySQL 8.0.28+ metrics comparison", t, func() {
+		for _, expect := range expected {
+			got := readMetric(<-ch)
+			convey.So(expect, convey.ShouldResemble, got)
+		}
+	})
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("there were unfulfilled expectations: %s", err)
+	}
+}
+
+func TestScrapePerfEventsStatementsMariaDB(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("error opening a stub database connection: %s", err)
+	}
+	defer db.Close()
+
+	inst := &instance{
+		db:      db,
+		flavor:  FlavorMariaDB,
+		version: semver.MustParse("10.11.6"),
+	}
+
+	columns := []string{
+		"SCHEMA_NAME", "DIGEST", "DIGEST_TEXT",
+		"COUNT_STAR", "SUM_TIMER_WAIT", "SUM_LOCK_TIME",
+		"SUM_ERRORS", "SUM_WARNINGS",
+		"SUM_ROWS_AFFECTED", "SUM_ROWS_SENT", "SUM_ROWS_EXAMINED",
+		"SUM_CREATED_TMP_DISK_TABLES", "SUM_CREATED_TMP_TABLES", "SUM_SORT_MERGE_PASSES",
+		"SUM_SORT_ROWS", "SUM_NO_INDEX_USED",
+	}
+
+	rows := sqlmock.NewRows(columns).
+		AddRow(
+			"db1", "digest1", "SELECT * FROM test",
+			100, 1000, 30,
+			1, 2,
+			50, 100, 150,
+			1, 2, 3,
+			100, 1)
+
+	scraper := ScrapePerfEventsStatements{
+		DigestTextLimit: config.DefaultPerfSchemaEventsStatementsDigestTextLimit,
+		TimeLimit:       config.DefaultPerfSchemaEventsStatementsTimeLimit,
+		Limit:           config.DefaultPerfSchemaEventsStatementsLimit,
+	}
+	query := fmt.Sprintf(perfEventsStatementsQuery, scraper.DigestTextLimit, buildExcludedSchemasList(scraper.ExcludeSchemas), scraper.TimeLimit, scraper.Limit)
+	mock.ExpectQuery(sanitizeQuery(query)).WillReturnRows(rows)
+
+	ch := make(chan prometheus.Metric)
+	go func() {
+		if err = scraper.Scrape(context.Background(), inst, ch, promslog.NewNopLogger()); err != nil {
+			t.Errorf("error calling function on test: %s", err)
+		}
+		close(ch)
+	}()
+
+	expected := []MetricResult{
+		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 100, metricType: dto.MetricType_COUNTER},
+		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 1000 / picoSeconds, metricType: dto.MetricType_COUNTER},
+		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 30 / picoSeconds, metricType: dto.MetricType_COUNTER},
+		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 0, metricType: dto.MetricType_COUNTER},
+		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 1, metricType: dto.MetricType_COUNTER},
+		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 2, metricType: dto.MetricType_COUNTER},
+		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 50, metricType: dto.MetricType_COUNTER},
+		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 100, metricType: dto.MetricType_COUNTER},
+		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 150, metricType: dto.MetricType_COUNTER},
+		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 2, metricType: dto.MetricType_COUNTER},
+		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 1, metricType: dto.MetricType_COUNTER},
+		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 3, metricType: dto.MetricType_COUNTER},
+		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 100, metricType: dto.MetricType_COUNTER},
+		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 1, metricType: dto.MetricType_COUNTER},
+		{labels: labelMap{"schema": "db1", "digest": "digest1", "digest_text": "SELECT * FROM test"}, value: 1000 / picoSeconds, metricType: dto.MetricType_SUMMARY},
+	}
+
+	convey.Convey("MariaDB metrics comparison", t, func() {
 		for _, expect := range expected {
 			got := readMetric(<-ch)
 			convey.So(expect, convey.ShouldResemble, got)

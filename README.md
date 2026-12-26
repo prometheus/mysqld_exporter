@@ -190,6 +190,7 @@ exporter.query_timeout                     | Per-scraper query timeout (in secon
 exporter.max_open_connections              | Maximum number of open connections to the database per scrape. Must be >= 1. The pool is per scrape request, so in multi-target mode total connections scale with concurrent targets; keep the value within the exporter user's `MAX_USER_CONNECTIONS` grant. (default: 2)
 exporter.max_idle_connections              | Maximum number of idle connections retained during a scrape, capped by `exporter.max_open_connections`. Must be >= 0; 0 disables idle connections. (default: 1)
 exporter.conn_max_lifetime                 | Maximum amount of time a connection may be reused during a scrape, as a duration such as `60s` or `5m`. Must be >= 0; 0 disables the lifetime limit. (default: 0s, disabled)
+exporter.reject_overlapping_scrapes        | Reply with HTTP 503 and a `Retry-After` header to a scrape of a target while an earlier scrape of the same target is still running, so slow scrapes do not stack up on the database. Applies to the metrics path and `/probe`, which share the same per-target check. (default: false)
 tls.insecure-skip-verify                   | Ignore tls verification errors.
 web.config.file                            | Path to a [web configuration file](#tls-and-basic-authentication)
 web.listen-address                         | Address to listen on for web interface and telemetry.

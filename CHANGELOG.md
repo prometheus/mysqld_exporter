@@ -5,7 +5,7 @@ BREAKING CHANGES:
 Changes:
 
 * [CHANGE]
-* [FEATURE]
+* [FEATURE] Add `--exporter.reject_overlapping_scrapes` to answer 503 to a scrape of a target while a previous scrape of the same target is still running
 * [ENHANCEMENT]
 * [BUGFIX]
 

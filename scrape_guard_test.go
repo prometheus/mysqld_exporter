@@ -19,11 +19,15 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/prometheus/mysqld_exporter/config"
 )
 
 func testLogger() *slog.Logger {
 	return slog.New(slog.DiscardHandler)
 }
+
+func targetAddress(target string) (string, error) { return target, nil }
 
 // blockingHandler signals on started when a request enters and holds it until
 // release is closed.
@@ -53,7 +57,7 @@ func waitStarted(t *testing.T, started <-chan struct{}) {
 func TestScrapeGuardRejectsConcurrentSameTarget(t *testing.T) {
 	started := make(chan struct{}, 2)
 	release := make(chan struct{})
-	h := newScrapeGuard().wrap(blockingHandler(started, release), testLogger())
+	h := newScrapeGuard(targetAddress).wrap(blockingHandler(started, release), testLogger())
 
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() { done <- serve(h, "/metrics?target=db1:3306") }()
@@ -74,7 +78,7 @@ func TestScrapeGuardRejectsConcurrentSameTarget(t *testing.T) {
 }
 
 func TestScrapeGuardAllowsSequentialScrapes(t *testing.T) {
-	h := newScrapeGuard().wrap(func(w http.ResponseWriter, r *http.Request) {}, testLogger())
+	h := newScrapeGuard(targetAddress).wrap(func(w http.ResponseWriter, r *http.Request) {}, testLogger())
 	for i := range 3 {
 		if rec := serve(h, "/metrics?target=db1"); rec.Code != http.StatusOK {
 			t.Fatalf("scrape %d: got status %d, want %d", i, rec.Code, http.StatusOK)
@@ -85,7 +89,7 @@ func TestScrapeGuardAllowsSequentialScrapes(t *testing.T) {
 func TestScrapeGuardDifferentTargetsAreIndependent(t *testing.T) {
 	started := make(chan struct{}, 2)
 	release := make(chan struct{})
-	h := newScrapeGuard().wrap(blockingHandler(started, release), testLogger())
+	h := newScrapeGuard(targetAddress).wrap(blockingHandler(started, release), testLogger())
 
 	done := make(chan *httptest.ResponseRecorder, 2)
 	go func() { done <- serve(h, "/metrics?target=db1") }()
@@ -104,7 +108,7 @@ func TestScrapeGuardDifferentTargetsAreIndependent(t *testing.T) {
 func TestScrapeGuardSharedBetweenMetricsAndProbe(t *testing.T) {
 	started := make(chan struct{}, 2)
 	release := make(chan struct{})
-	g := newScrapeGuard()
+	g := newScrapeGuard(targetAddress)
 	metrics := g.wrap(blockingHandler(started, release), testLogger())
 	probe := g.wrap(blockingHandler(started, release), testLogger())
 
@@ -120,8 +124,49 @@ func TestScrapeGuardSharedBetweenMetricsAndProbe(t *testing.T) {
 	<-done
 }
 
+func TestScrapeGuardComparesResolvedAddresses(t *testing.T) {
+	oldHandler := c
+	t.Cleanup(func() { c = oldHandler })
+
+	hostConfig := config.MySqlConfig{Host: "db.example"}
+	socketConfig := config.MySqlConfig{Socket: "/run/mysqld.sock"}
+	for _, tc := range []struct {
+		name     string
+		client   config.MySqlConfig
+		probe    string
+		wantCode int
+	}{
+		{"same host and port", hostConfig, "db.example:3306", http.StatusServiceUnavailable},
+		{"other port", hostConfig, "db.example:3307", http.StatusOK},
+		{"same socket", socketConfig, "unix:///run/mysqld.sock", http.StatusServiceUnavailable},
+		{"target without a port", hostConfig, "db.example", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c = &config.AuthConfigHandler{Config: &config.AuthConfig{
+				Sections: map[string]config.MySqlConfig{"client": tc.client},
+			}}
+			started := make(chan struct{}, 1)
+			release := make(chan struct{})
+			g := newScrapeGuard(clientAddress)
+			metrics := g.wrap(blockingHandler(started, release), testLogger())
+			probe := g.wrap(func(w http.ResponseWriter, r *http.Request) {}, testLogger())
+
+			done := make(chan *httptest.ResponseRecorder, 1)
+			go func() { done <- serve(metrics, "/metrics") }()
+			waitStarted(t, started)
+
+			if rec := serve(probe, "/probe?target="+tc.probe); rec.Code != tc.wantCode {
+				t.Errorf("probe during metrics scrape: got status %d, want %d", rec.Code, tc.wantCode)
+			}
+
+			close(release)
+			<-done
+		})
+	}
+}
+
 func TestScrapeGuardReleasesAfterPanic(t *testing.T) {
-	g := newScrapeGuard()
+	g := newScrapeGuard(targetAddress)
 	h := g.wrap(func(w http.ResponseWriter, r *http.Request) { panic(http.ErrAbortHandler) }, testLogger())
 	func() {
 		defer func() { _ = recover() }()

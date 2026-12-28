@@ -23,12 +23,24 @@ import (
 // second scrape of the same target can be rejected instead of piling more
 // queries onto a database that is already slow.
 type scrapeGuard struct {
+	// address returns the address a target connects to. Scrapes are compared
+	// by it, so that a scrape without a target matches a scrape that names the
+	// configured server.
+	address func(target string) (string, error)
+
 	mu       sync.Mutex
 	inFlight map[string]struct{}
 }
 
-func newScrapeGuard() *scrapeGuard {
-	return &scrapeGuard{inFlight: map[string]struct{}{}}
+func newScrapeGuard(address func(target string) (string, error)) *scrapeGuard {
+	return &scrapeGuard{address: address, inFlight: map[string]struct{}{}}
+}
+
+// clientAddress returns the address target connects to, with the [client]
+// section of the current config used when target is empty.
+func clientAddress(target string) (string, error) {
+	network, addr, err := c.GetConfig().Sections["client"].Address(target)
+	return network + "://" + addr, err
 }
 
 // acquire marks key as in flight. It returns false if a scrape for key is
@@ -57,7 +69,12 @@ func (g *scrapeGuard) wrap(next http.HandlerFunc, logger *slog.Logger) http.Hand
 		return next
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		key := r.URL.Query().Get("target")
+		key, err := g.address(r.URL.Query().Get("target"))
+		if err != nil {
+			// The target is not valid, so next does not reach a database.
+			next(w, r)
+			return
+		}
 		if !g.acquire(key) {
 			logger.Warn("Rejecting scrape because a previous scrape of the same target is still running", "target", key)
 			w.Header().Set("Retry-After", "1")

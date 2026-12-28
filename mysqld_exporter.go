@@ -415,7 +415,7 @@ func main() {
 	}
 	var guard *scrapeGuard
 	if *exporterRejectOverlappingScrapes {
-		guard = newScrapeGuard()
+		guard = newScrapeGuard(clientAddress)
 	}
 	handlerFunc := guard.wrap(newHandler(cfg, *timeoutOffset, logger), logger)
 	http.Handle(*metricsPath, promhttp.InstrumentMetricHandler(prometheus.DefaultRegisterer, handlerFunc))

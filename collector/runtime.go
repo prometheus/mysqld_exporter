@@ -59,6 +59,7 @@ func NewRuntimeWithContext(ctx context.Context, cfg config.Config, logger *slog.
 			SetMaxOpenConns(cfg.ExporterMaxOpenConns),
 			SetMaxIdleConns(cfg.ExporterMaxIdleConns),
 			SetConnMaxLifetime(cfg.ExporterConnMaxLifetime),
+			SetAuthProvider(cfg.AuthProvider),
 		),
 	}, nil
 }

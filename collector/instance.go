@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/blang/semver/v4"
+
+	"github.com/prometheus/mysqld_exporter/auth"
 )
 
 const (
@@ -37,12 +39,13 @@ type instance struct {
 	versionMajorMinor float64
 }
 
-func newInstance(ctx context.Context, dsn string, maxOpenConns, maxIdleConns int, connMaxLifetime time.Duration) (*instance, error) {
+func newInstance(ctx context.Context, dsn string, maxOpenConns, maxIdleConns int, connMaxLifetime time.Duration, provider auth.Provider) (*instance, error) {
 	i := &instance{}
-	db, err := sql.Open("mysql", dsn)
+	connector, err := auth.OpenConnector(dsn, provider)
 	if err != nil {
 		return nil, err
 	}
+	db := sql.OpenDB(connector)
 	db.SetMaxOpenConns(maxOpenConns)
 	db.SetMaxIdleConns(maxIdleConns)
 	db.SetConnMaxLifetime(connMaxLifetime)

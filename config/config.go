@@ -31,6 +31,8 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"github.com/prometheus/client_golang/prometheus"
 	"gopkg.in/ini.v1"
+
+	"github.com/prometheus/mysqld_exporter/auth"
 )
 
 var (
@@ -44,8 +46,6 @@ var (
 		// Remove the first and last quotation marks
 		UnescapeValueDoubleQuotes: true,
 	}
-
-	err error
 
 	// Use the same pattern of TLS version strings as the mysql client binary.
 	tlsVersions = map[string]uint16{
@@ -88,6 +88,7 @@ const (
 
 type Config struct {
 	DataSourceName                 string
+	AuthProvider                   auth.Provider
 	Collectors                     map[string]bool
 	EnableExporterLockWaitTimeout  bool
 	ExporterLockWaitTimeoutSeconds int
@@ -275,15 +276,36 @@ func (c Config) Validate() error {
 			return fmt.Errorf("unknown collector %q", name)
 		}
 	}
+	if c.AuthProvider != nil {
+		if _, err := auth.OpenConnector(c.DataSourceName, c.AuthProvider); err != nil {
+			return fmt.Errorf("invalid database authentication: %w", err)
+		}
+	}
 
 	return nil
 }
 
 type AuthConfig struct {
-	Sections map[string]MySqlConfig
+	Sections  map[string]MySqlConfig
+	Providers map[string]auth.Provider
+}
+
+// AuthProvider returns the provider retained for a section in this config snapshot.
+func (c *AuthConfig) AuthProvider(section string) (auth.Provider, error) {
+	if provider, ok := c.Providers[section]; ok {
+		return provider, nil
+	}
+	cfg, ok := c.Sections[section]
+	if !ok {
+		return nil, fmt.Errorf("no config section %s", section)
+	}
+	return cfg.AuthProvider()
 }
 
 type MySqlConfig struct {
+	Auth                  string `ini:"auth"`
+	AWSIAMRegion          string `ini:"aws-iam-region"`
+	AWSIAMRoleARN         string `ini:"aws-iam-role-arn"`
 	User                  string `ini:"user"`
 	Password              string `ini:"password"`
 	Host                  string `ini:"host"`
@@ -392,8 +414,10 @@ func (ch *AuthConfigHandler) ReloadConfig(filename string, mysqldAddress string,
 			return os.Getenv(name)
 		})
 	}
-	config := &AuthConfig{}
-	m := make(map[string]MySqlConfig)
+	config := &AuthConfig{
+		Sections:  make(map[string]MySqlConfig),
+		Providers: make(map[string]auth.Provider),
+	}
 	for _, sec := range cfg.Sections() {
 		sectionName := sec.Name()
 
@@ -415,9 +439,21 @@ func (ch *AuthConfigHandler) ReloadConfig(filename string, mysqldAddress string,
 			continue
 		}
 
-		m[sectionName] = *mysqlcfg
+		provider, err := mysqlcfg.AuthProvider()
+		if err != nil {
+			logger.Error("failed to select authentication", "section", sectionName, "err", err)
+			continue
+		}
+		if provider != nil {
+			if err := mysqlcfg.validateAuthentication(provider); err != nil {
+				logger.Error("failed to validate authentication", "section", sectionName, "err", err)
+				continue
+			}
+		}
+
+		config.Sections[sectionName] = *mysqlcfg
+		config.Providers[sectionName] = provider
 	}
-	config.Sections = m
 	if len(config.Sections) == 0 {
 		return fmt.Errorf("no configuration found")
 	}
@@ -462,7 +498,48 @@ func (m MySqlConfig) validateConfig() error {
 	return nil
 }
 
+// AuthProvider creates a provider from configuration-file settings.
+// A nil provider uses the MySQL driver's native authentication.
+func (m MySqlConfig) AuthProvider() (auth.Provider, error) {
+	switch auth.ProviderType(m.Auth) {
+	case "":
+		return nil, nil
+	case auth.AWSIAM:
+		return auth.NewAWSIAMAuth(m.AWSIAMRegion, m.AWSIAMRoleARN), nil
+	default:
+		return nil, fmt.Errorf("unsupported auth type %q", m.Auth)
+	}
+}
+
 func (m MySqlConfig) FormDSN(target string, configSectionName string) (string, error) {
+	cfg, err := m.mysqlConfig(target)
+	if err != nil {
+		return "", err
+	}
+	if cfg.TLS != nil {
+		if err := mysql.RegisterTLSConfig(configSectionName, cfg.TLS); err != nil {
+			return "", fmt.Errorf("failed to register a custom TLS configuration for mysql dsn: %w", err)
+		}
+		cfg.TLSConfig = configSectionName
+	}
+	return cfg.FormatDSN(), nil
+}
+
+func (m MySqlConfig) validateAuthentication(provider auth.Provider) error {
+	cfg, err := m.mysqlConfig("")
+	if err != nil {
+		return err
+	}
+	if cfg.TLS != nil {
+		// The custom TLS settings are already loaded. Validate connector policy
+		// without changing the driver's TLS registry during reload.
+		cfg.TLSConfig = "true"
+	}
+	_, err = auth.OpenConnector(cfg.FormatDSN(), provider)
+	return err
+}
+
+func (m MySqlConfig) mysqlConfig(target string) (*mysql.Config, error) {
 	config := mysql.NewConfig()
 	config.User = m.User
 	config.Passwd = m.Password
@@ -486,13 +563,20 @@ func (m MySqlConfig) FormDSN(target string, configSectionName string) (string, e
 		config.Net = "unix"
 		config.Addr = target[len(prefix):]
 	} else {
-		if _, _, err = net.SplitHostPort(target); err != nil {
-			return "", fmt.Errorf("failed to parse target: %s", err)
+		if _, _, err := net.SplitHostPort(target); err != nil {
+			return nil, fmt.Errorf("failed to parse target: %w", err)
 		}
 		config.Addr = target
 	}
 
 	config.TLSConfig = m.Tls
+	if auth.ProviderType(m.Auth) == auth.AWSIAM {
+		// Custom TLS settings must not mask an explicitly unsafe TLS mode.
+		switch strings.ToLower(m.Tls) {
+		case "0", "false", "preferred":
+			return nil, errors.New("aws-iam requires TLS without plaintext fallback")
+		}
+	}
 	hasCustomTLS := m.SslCa != "" ||
 		m.SslCert != "" ||
 		m.SslKey != "" ||
@@ -501,10 +585,11 @@ func (m MySqlConfig) FormDSN(target string, configSectionName string) (string, e
 		m.TlsServerName != ""
 
 	if hasCustomTLS {
-		if err := m.CustomizeTLS(configSectionName); err != nil {
-			return "", fmt.Errorf("failed to register a custom TLS configuration for mysql dsn: %w", err)
+		tlsConfig, err := m.loadTLSConfig()
+		if err != nil {
+			return nil, fmt.Errorf("failed to load a custom TLS configuration for mysql dsn: %w", err)
 		}
-		config.TLSConfig = configSectionName
+		config.TLS = tlsConfig
 	} else if m.TlsInsecureSkipVerify {
 		config.TLSConfig = "skip-verify"
 	}
@@ -513,27 +598,35 @@ func (m MySqlConfig) FormDSN(target string, configSectionName string) (string, e
 		config.AllowCleartextPasswords = true
 	}
 
-	return config.FormatDSN(), nil
+	return config, nil
 }
 
 func (m MySqlConfig) CustomizeTLS(configSectionName string) error {
+	cfg, err := m.loadTLSConfig()
+	if err != nil {
+		return err
+	}
+	return mysql.RegisterTLSConfig(configSectionName, cfg)
+}
+
+func (m MySqlConfig) loadTLSConfig() (*tls.Config, error) {
 	var tlsCfg tls.Config
 	if m.SslCa != "" {
 		caBundle := x509.NewCertPool()
 		pemCA, err := os.ReadFile(m.SslCa)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if ok := caBundle.AppendCertsFromPEM(pemCA); ok {
 			tlsCfg.RootCAs = caBundle
 		} else {
-			return fmt.Errorf("failed parse pem-encoded CA certificates from %s", m.SslCa)
+			return nil, fmt.Errorf("failed parse pem-encoded CA certificates from %s", m.SslCa)
 		}
 	}
 	if m.SslCert != "" || m.SslKey != "" {
 		keypair, err := tls.LoadX509KeyPair(m.SslCert, m.SslKey)
 		if err != nil {
-			return fmt.Errorf("failed to parse pem-encoded SSL cert %s or SSL key %s: %w",
+			return nil, fmt.Errorf("failed to parse pem-encoded SSL cert %s or SSL key %s: %w",
 				m.SslCert, m.SslKey, err)
 		}
 		tlsCfg.Certificates = []tls.Certificate{keypair}
@@ -548,5 +641,5 @@ func (m MySqlConfig) CustomizeTLS(configSectionName string) error {
 		tlsCfg.ServerName = m.TlsServerName
 	}
 	tlsCfg.InsecureSkipVerify = m.TlsInsecureSkipVerify || m.Tls == "skip-verify"
-	return mysql.RegisterTLSConfig(configSectionName, &tlsCfg)
+	return &tlsCfg, nil
 }

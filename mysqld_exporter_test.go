@@ -19,9 +19,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
@@ -31,9 +33,50 @@ import (
 
 	"github.com/alecthomas/kingpin/v2"
 	"github.com/google/go-cmp/cmp"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/common/promslog"
 	"github.com/prometheus/mysqld_exporter/collector"
 	"github.com/prometheus/mysqld_exporter/config"
 )
+
+func TestAWSIAMHandlersRejectUnixTargets(t *testing.T) {
+	const contents = "[client]\nuser=exporter\npassword=\nauth=aws-iam\n[probe]\nuser=probe_exporter\nauth=aws-iam\n"
+	dir := t.TempDir()
+	filename := filepath.Join(dir, "auth.cnf")
+	if err := os.WriteFile(filename, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logger := promslog.NewNopLogger()
+	handler, err := config.NewAuthConfigHandler(prometheus.NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.ReloadConfig(filename, "localhost:3306", "", false, logger); err != nil {
+		t.Fatal(err)
+	}
+	original := c
+	c = handler
+	t.Cleanup(func() { c = original })
+
+	cfg := config.NewConfigWithDefaults()
+	target := url.QueryEscape("unix://" + filepath.Join(dir, "mysql.sock"))
+	for _, tt := range []struct {
+		name    string
+		path    string
+		handler http.HandlerFunc
+	}{
+		{name: "default section", path: "/metrics?target=" + target, handler: newHandler(cfg, 0, logger)},
+		{name: "selected section", path: "/probe?auth_module=probe&target=" + target, handler: handleProbe(cfg, 0, logger)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			tt.handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, tt.path, nil))
+			if recorder.Code != http.StatusInternalServerError || !strings.Contains(recorder.Body.String(), "a TCP endpoint is required") {
+				t.Fatalf("expected IAM to reject the Unix target, got HTTP %d", recorder.Code)
+			}
+		})
+	}
+}
 
 // bin stores information about path of executable and attached port
 type bin struct {

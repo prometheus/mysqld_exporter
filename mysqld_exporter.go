@@ -271,8 +271,6 @@ func init() {
 func newHandler(baseConfig config.Config, timeoutOffsetSeconds float64, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		const authModule string = "client"
-		var dsn string
-		var err error
 		target := ""
 		q := r.URL.Query()
 		if q.Has("target") {
@@ -282,10 +280,21 @@ func newHandler(baseConfig config.Config, timeoutOffsetSeconds float64, logger *
 		authConfig := c.GetConfig()
 		cfgsection, ok := authConfig.Sections[authModule]
 		if !ok {
-			logger.Error(fmt.Sprintf("Failed to parse section [%s] from config file", authModule), "err", err)
+			logger.Error("Could not find configuration section", "section", authModule)
+			http.Error(w, "Could not find config section [client]", http.StatusInternalServerError)
+			return
 		}
-		if dsn, err = cfgsection.FormDSN(target, authModule); err != nil {
-			logger.Error(fmt.Sprintf("Failed to form dsn from section [%s]", authModule), "err", err)
+		provider, err := authConfig.AuthProvider(authModule)
+		if err != nil {
+			logger.Error("Failed to select authentication", "section", authModule, "err", err)
+			http.Error(w, "Error selecting authentication from config section [client]", http.StatusInternalServerError)
+			return
+		}
+		dsn, err := cfgsection.FormDSN(target, authModule)
+		if err != nil {
+			logger.Error("Failed to form dsn", "section", authModule, "err", err)
+			http.Error(w, "Error forming dsn from config section [client]", http.StatusInternalServerError)
+			return
 		}
 
 		collect := q["collect[]"]
@@ -308,6 +317,7 @@ func newHandler(baseConfig config.Config, timeoutOffsetSeconds float64, logger *
 
 		cfg := configForCollectParams(baseConfig, collect)
 		cfg.DataSourceName = dsn
+		cfg.AuthProvider = provider
 
 		registry := prometheus.NewRegistry()
 		runtime, err := collector.NewRuntimeWithContext(ctx, cfg, logger)

@@ -215,6 +215,34 @@ The explicit `target` overrides the configured `host`, `port`, and `socket` whil
 
 See [Multi-target support](#multi-target-support) for the Prometheus scrape configuration.
 
+### Database authentication
+
+Omit `auth` or leave it empty in a `.my.cnf` section to use native MySQL authentication.
+
+#### AWS IAM authentication
+
+Set `auth=aws-iam` to use IAM tokens with Amazon RDS for MySQL or MariaDB, or Aurora MySQL. The exporter uses [awsauth](https://github.com/sysadmind/awsauth#supported-configuration) to find credentials from the environment, shared AWS profiles, or workload IAM roles on EC2, ECS, and EKS. Set `AWS_PROFILE` to select a named profile. Profiles using IAM Identity Center (SSO), console login, or `credential_process`, and roles that require MFA, are unsupported.
+
+Enable [IAM database authentication](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.IAMDBAuth.html) for the database and [configure the database user](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.IAMDBAuth.DBAccounts.html). The user needs the usual [exporter grants](#required-grants). The signing identity needs [`rds-db:connect`](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.IAMDBAuth.IAMPolicy.html) permission for that database user's ARN.
+
+```ini
+[client]
+auth = aws-iam
+user = exporter
+password =
+host = <rds-or-aurora-endpoint>
+aws-iam-region = us-east-1
+ssl-ca = /path/to/rds-ca-bundle.pem
+# Optional role to assume with the discovered credentials.
+# aws-iam-role-arn = arn:aws:iam::<account-id>:role/<role-name>
+```
+
+- Use the database's AWS endpoint and port over TCP. For `/probe`, select the section with `auth_module`. Tokens use the effective target endpoint and the configured user.
+- IAM mode requires TLS. Set `ssl-ca` to the [RDS CA bundle](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html) to verify the server certificate. `tls=false` and `tls=preferred` are rejected. The existing `tls=skip-verify` option disables certificate verification.
+- Leave `password` empty. An explicit `password=` clears a password inherited from a parent section or `MYSQLD_EXPORTER_PASSWORD`. The exporter generates a token for each new database connection.
+- Omit `aws-iam-region` to use the region from the environment, the AWS profile, or EC2 instance metadata.
+- When you set `aws-iam-role-arn`, the discovered identity must have permission to call `sts:AssumeRole` and be trusted by that role. Grant `rds-db:connect` to the assumed role.
+
 ## TLS and basic authentication
 
 The MySQLd Exporter supports TLS and basic authentication.

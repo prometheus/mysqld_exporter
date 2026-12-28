@@ -14,6 +14,7 @@ require (
 	github.com/prometheus/common v0.74.0
 	github.com/prometheus/exporter-toolkit v0.21.0
 	github.com/smartystreets/goconvey v1.8.1
+	github.com/sysadmind/awsauth v0.0.0-20261226044541-695f8e6f5312
 	gopkg.in/ini.v1 v1.68.0
 )
 

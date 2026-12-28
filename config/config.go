@@ -462,35 +462,42 @@ func (m MySqlConfig) validateConfig() error {
 	return nil
 }
 
+// Address returns the network and address to connect to for target. An empty
+// target means the socket, or the host and port, from the config section.
+func (m MySqlConfig) Address(target string) (network, addr string, err error) {
+	if target == "" {
+		if m.Socket != "" {
+			return "unix", m.Socket, nil
+		}
+		host := "127.0.0.1"
+		if m.Host != "" {
+			host = m.Host
+		}
+		port := "3306"
+		if m.Port != 0 {
+			port = strconv.Itoa(m.Port)
+		}
+		return "tcp", net.JoinHostPort(host, port), nil
+	}
+	if socket, ok := strings.CutPrefix(target, "unix://"); ok {
+		return "unix", socket, nil
+	}
+	if _, _, err := net.SplitHostPort(target); err != nil {
+		return "", "", fmt.Errorf("failed to parse target: %s", err)
+	}
+	return "tcp", target, nil
+}
+
 func (m MySqlConfig) FormDSN(target string, configSectionName string) (string, error) {
 	config := mysql.NewConfig()
 	config.User = m.User
 	config.Passwd = m.Password
-	config.Net = "tcp"
-	if target == "" {
-		if m.Socket == "" {
-			host := "127.0.0.1"
-			if m.Host != "" {
-				host = m.Host
-			}
-			port := "3306"
-			if m.Port != 0 {
-				port = strconv.Itoa(m.Port)
-			}
-			config.Addr = net.JoinHostPort(host, port)
-		} else {
-			config.Net = "unix"
-			config.Addr = m.Socket
-		}
-	} else if prefix := "unix://"; strings.HasPrefix(target, prefix) {
-		config.Net = "unix"
-		config.Addr = target[len(prefix):]
-	} else {
-		if _, _, err = net.SplitHostPort(target); err != nil {
-			return "", fmt.Errorf("failed to parse target: %s", err)
-		}
-		config.Addr = target
+	network, addr, err := m.Address(target)
+	if err != nil {
+		return "", err
 	}
+	config.Net = network
+	config.Addr = addr
 
 	config.TLSConfig = m.Tls
 	hasCustomTLS := m.SslCa != "" ||

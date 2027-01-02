@@ -116,7 +116,6 @@ func (s ScrapeTableSchema) Scrape(ctx context.Context, instance *instance, ch ch
 		if err != nil {
 			return err
 		}
-		defer tableSchemaRows.Close()
 
 		var (
 			tableSchema   string
@@ -147,6 +146,7 @@ func (s ScrapeTableSchema) Scrape(ctx context.Context, instance *instance, ch ch
 				&createOptions,
 			)
 			if err != nil {
+				_ = tableSchemaRows.Close()
 				return err
 			}
 			ch <- prometheus.MustNewConstMetric(
@@ -169,6 +169,11 @@ func (s ScrapeTableSchema) Scrape(ctx context.Context, instance *instance, ch ch
 				infoSchemaTablesSizeDesc, prometheus.GaugeValue, float64(dataFree),
 				tableSchema, tableName, "data_free",
 			)
+		}
+		rowsErr := tableSchemaRows.Err()
+		_ = tableSchemaRows.Close()
+		if rowsErr != nil {
+			return rowsErr
 		}
 	}
 
